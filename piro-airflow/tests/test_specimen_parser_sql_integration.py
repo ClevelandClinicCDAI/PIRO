@@ -26,17 +26,21 @@ from piro_specimen_parser.repository.processing_repository import (  # noqa: E40
     ProcessingConfiguration,
 )
 
-from tasks.specimen_parser_repository import (  # noqa: E402
+from tasks.specimen_level_parser.specimen_parser_repository import (  # noqa: E402
     AirflowSpecimenProcessingRepository,
 )
-from tasks.specimen_parser_discovery import SqlSpecimenCandidateSource  # noqa: E402
-from tasks.specimen_parser_processor import TargetedSpecimenCaseProcessor  # noqa: E402
-from tasks.specimen_parser_runner import (  # noqa: E402
+from tasks.specimen_level_parser.specimen_parser_discovery import (  # noqa: E402
+    SqlSpecimenCandidateSource,
+)
+from tasks.specimen_level_parser.specimen_parser_processor import (  # noqa: E402
+    TargetedSpecimenCaseProcessor,
+)
+from tasks.specimen_level_parser.specimen_parser_runner import (  # noqa: E402
     Candidate,
     RunLimits,
     run_specimen_processing,
 )
-from tasks import specimen_parser_service  # noqa: E402
+from tasks.specimen_level_parser import specimen_parser_service  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("PIRO_SPECIMEN_SQL_CONTAINER_TEST") != "1",

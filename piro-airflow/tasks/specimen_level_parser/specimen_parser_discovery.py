@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from tasks.specimen_parser_runner import Candidate
+from tasks.specimen_level_parser.specimen_parser_runner import Candidate
 
 STATE_NAME = "PIRO_SPECIMEN_PARSER_DISCOVERY_V1"
 

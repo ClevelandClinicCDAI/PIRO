@@ -5,7 +5,7 @@ from airflow.sdk import Variable, get_current_context, task
 
 @task(retries=0)
 def specimen_parser_task():
-    from tasks.specimen_parser_service import (
+    from tasks.specimen_level_parser.specimen_parser_service import (
         load_run_configuration,
         run_specimen_parser,
     )

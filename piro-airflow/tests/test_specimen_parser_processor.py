@@ -11,8 +11,10 @@ from piro_specimen_parser.repository.errors import (  # noqa: E402
     CaseNotFoundError,
 )
 
-from tasks.specimen_parser_processor import TargetedSpecimenCaseProcessor  # noqa: E402
-from tasks.specimen_parser_runner import CaseOutcome  # noqa: E402
+from tasks.specimen_level_parser.specimen_parser_processor import (  # noqa: E402
+    TargetedSpecimenCaseProcessor,
+)
+from tasks.specimen_level_parser.specimen_parser_runner import CaseOutcome  # noqa: E402
 
 
 def test_processed_case_reports_attempt_and_failure():

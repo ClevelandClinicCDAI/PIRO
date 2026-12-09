@@ -1,4 +1,5 @@
 import ast
+import importlib
 import importlib.util
 import runpy
 import sys
@@ -9,6 +10,29 @@ from unittest.mock import Mock
 import pytest
 
 DAG_FILE = Path(__file__).resolve().parents[1] / "piro_dags.py"
+
+
+def test_task_module_imports_without_loading_optional_parser(monkeypatch):
+    task_module_name = (
+        "tasks.specimen_level_parser.specimen_parser_task"
+    )
+    service_module_name = (
+        "tasks.specimen_level_parser.specimen_parser_service"
+    )
+    sdk = ModuleType("airflow.sdk")
+    sdk.Variable = Mock()
+    sdk.get_current_context = Mock()
+    sdk.task = lambda **kwargs: lambda function: function
+    airflow = ModuleType("airflow")
+    airflow.sdk = sdk
+    monkeypatch.setitem(sys.modules, "airflow", airflow)
+    monkeypatch.setitem(sys.modules, "airflow.sdk", sdk)
+    monkeypatch.delitem(sys.modules, task_module_name, raising=False)
+    monkeypatch.delitem(sys.modules, service_module_name, raising=False)
+
+    module = importlib.import_module(task_module_name)
+    assert callable(module.specimen_parser_task)
+    assert service_module_name not in sys.modules
 
 
 @pytest.mark.parametrize("parser_available", [False, True])

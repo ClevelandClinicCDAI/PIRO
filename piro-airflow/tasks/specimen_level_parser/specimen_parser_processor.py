@@ -5,8 +5,10 @@ import logging
 from piro_specimen_parser.processor.core import SpecimenDiagnosisProcessor
 from piro_specimen_parser.repository.errors import CaseNotFoundError
 
-from tasks.specimen_parser_repository import AirflowSpecimenProcessingRepository
-from tasks.specimen_parser_runner import CaseOutcome
+from tasks.specimen_level_parser.specimen_parser_repository import (
+    AirflowSpecimenProcessingRepository,
+)
+from tasks.specimen_level_parser.specimen_parser_runner import CaseOutcome
 
 logger = logging.getLogger(__name__)
 

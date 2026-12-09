@@ -2,7 +2,9 @@ import pytest
 
 pytest.importorskip("piro_specimen_parser")
 
-from tasks.specimen_parser_service import load_run_configuration  # noqa: E402
+from tasks.specimen_level_parser.specimen_parser_service import (  # noqa: E402
+    load_run_configuration,
+)
 
 
 DATABASE = ("test-server", "test-instance", "test-db", "user", "password")

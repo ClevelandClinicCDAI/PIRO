@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tasks.specimen_parser_runner import (
+from tasks.specimen_level_parser.specimen_parser_runner import (
     Candidate,
     CaseOutcome,
     RunLimits,

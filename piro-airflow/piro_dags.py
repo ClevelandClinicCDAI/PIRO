@@ -403,7 +403,7 @@ def linked_order_backfill():
 
 
 if find_spec("piro_specimen_parser") is not None:
-    from tasks.specimen_parser_task import specimen_parser_task
+    from tasks.specimen_level_parser.specimen_parser_task import specimen_parser_task
 
     @dag(
         description="Process recent and historical specimen diagnoses.",

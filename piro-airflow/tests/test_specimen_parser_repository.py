@@ -9,7 +9,7 @@ pytest.importorskip("piro_specimen_parser")
 
 from piro_specimen_parser.repository.errors import CaseBusyError  # noqa: E402
 
-from tasks.specimen_parser_repository import (  # noqa: E402
+from tasks.specimen_level_parser.specimen_parser_repository import (  # noqa: E402
     AirflowSpecimenProcessingRepository,
 )
 
@@ -149,7 +149,9 @@ def test_retry_authorization_is_cleared_after_exception(repository):
 
 
 def test_unsupported_version_fails_visibly():
-    with patch("tasks.specimen_parser_repository.parser_version", "0.4.0"):
+    with patch(
+        "tasks.specimen_level_parser.specimen_parser_repository.parser_version", "0.4.0"
+    ):
         with pytest.raises(RuntimeError, match="Unsupported"):
             AirflowSpecimenProcessingRepository(lambda: None, "run", "task")
 
