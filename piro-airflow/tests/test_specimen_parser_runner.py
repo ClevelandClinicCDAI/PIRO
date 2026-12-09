@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from tasks.specimen_level_parser.specimen_parser_runner import (
-    Candidate,
+    CandidateCase,
     CaseOutcome,
     RunLimits,
     run_specimen_processing,
@@ -37,7 +37,7 @@ class FixedClock:
 
 
 def candidate(case_id):
-    return Candidate(case_id, str(case_id))
+    return CandidateCase(case_id, str(case_id))
 
 
 @pytest.fixture
@@ -55,7 +55,11 @@ def test_recent_cases_go_first_and_share_attempt_budget(clock):
     summary = run_specimen_processing(
         source, processor, clock, RunLimits(max_attempts=3)
     )
-    assert source.acknowledged == [("recent", 3), ("recent", 4), ("historical", 1)]
+    assert source.acknowledged == [
+        ("recent", 3),
+        ("recent", 4),
+        ("historical", 1),
+    ]
     assert summary.attempts == 3
     assert summary.stop_reason == "attempt_limit"
 
@@ -78,7 +82,9 @@ def test_failed_attempt_uses_budget_and_remains_visible(clock):
     source = FakeSource(recent=[candidate(1)])
     processor = Mock()
     processor.process.return_value = CaseOutcome(claimed=True, failed=True)
-    summary = run_specimen_processing(    source, processor, clock, RunLimits(max_case_attempts=1))
+    summary = run_specimen_processing(
+        source, processor, clock, RunLimits(max_case_attempts=1)
+    )
     assert summary.attempts == 1
     assert summary.failures == 1
     assert summary.failed_attempts == 1
@@ -95,7 +101,11 @@ def test_retry_success_counts_attempts_but_not_final_failure(clock):
         CaseOutcome(claimed=True),
     ]
     summary = run_specimen_processing(source, processor, clock, RunLimits())
-    assert (summary.candidates, summary.attempts, summary.failed_attempts) == (1, 3, 2)
+    assert (summary.candidates, summary.attempts, summary.failed_attempts) == (
+        1,
+        3,
+        2,
+    )
     assert summary.failures == 0
     assert source.acknowledged == [("recent", 1)]
     assert processor.retry.call_count == 2
@@ -109,7 +119,11 @@ def test_retries_stop_at_case_limit_and_report_failure(clock):
     summary = run_specimen_processing(
         source, processor, clock, RunLimits(max_case_attempts=2)
     )
-    assert (summary.attempts, summary.failed_attempts, summary.failures) == (2, 2, 1)
+    assert (summary.attempts, summary.failed_attempts, summary.failures) == (
+        2,
+        2,
+        1,
+    )
     processor.retry.assert_called_once_with(1)
 
 
@@ -122,7 +136,9 @@ def test_retries_respect_shared_attempt_budget(clock):
         source, processor, clock, RunLimits(max_attempts=2)
     )
     assert (summary.attempts, summary.failures, summary.stop_reason) == (
-        2, 1, "attempt_limit"
+        2,
+        1,
+        "attempt_limit",
     )
     assert source.acknowledged == [("recent", 1)]
     assert source.pending["recent"] == [candidate(2)]
@@ -132,14 +148,20 @@ def test_retries_stop_at_cutoff_and_acknowledge_failed_case(clock):
     source = FakeSource(recent=[candidate(1)])
     processor = Mock()
     processor.process.return_value = CaseOutcome(claimed=True, failed=True)
-    clock.now = Mock(side_effect=[
-        datetime(2026, 12, 9, 11, 59, tzinfo=timezone.utc),
-        datetime(2026, 12, 9, 11, 59, tzinfo=timezone.utc),
-        datetime(2026, 12, 9, 12, tzinfo=timezone.utc),
-        datetime(2026, 12, 9, 12, tzinfo=timezone.utc),
-    ])
+    clock.now = Mock(
+        side_effect=[
+            datetime(2026, 12, 9, 11, 59, tzinfo=timezone.utc),
+            datetime(2026, 12, 9, 11, 59, tzinfo=timezone.utc),
+            datetime(2026, 12, 9, 12, tzinfo=timezone.utc),
+            datetime(2026, 12, 9, 12, tzinfo=timezone.utc),
+        ]
+    )
     summary = run_specimen_processing(source, processor, clock, RunLimits())
-    assert (summary.attempts, summary.failures, summary.stop_reason) == (1, 1, "cutoff")
+    assert (summary.attempts, summary.failures, summary.stop_reason) == (
+        1,
+        1,
+        "cutoff",
+    )
     processor.retry.assert_not_called()
     assert source.acknowledged == [("recent", 1)]
 
@@ -150,7 +172,11 @@ def test_unavailable_retry_preserves_original_failure(clock):
     processor.process.return_value = CaseOutcome(claimed=True, failed=True)
     processor.retry.return_value = CaseOutcome(claimed=False)
     summary = run_specimen_processing(source, processor, clock, RunLimits())
-    assert (summary.attempts, summary.failed_attempts, summary.failures) == (1, 1, 1)
+    assert (summary.attempts, summary.failed_attempts, summary.failures) == (
+        1,
+        1,
+        1,
+    )
     processor.retry.assert_called_once_with(1)
 
 
@@ -174,7 +200,9 @@ def test_processing_error_does_not_acknowledge_candidate(clock):
 def test_cutoff_uses_eastern_standard_and_daylight_time(now):
     source = FakeSource(recent=[candidate(1)])
     processor = Mock()
-    summary = run_specimen_processing(source, processor, FixedClock(now), RunLimits())
+    summary = run_specimen_processing(
+        source, processor, FixedClock(now), RunLimits()
+    )
     assert summary.stop_reason == "cutoff"
     processor.process.assert_not_called()
     assert source.pending["recent"] == [candidate(1)]

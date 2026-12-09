@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class Candidate:
+class CandidateCase:
     case_id: int
     cursor: str
 
@@ -23,7 +23,9 @@ class CaseOutcome:
 
     def __post_init__(self) -> None:
         if self.failed and not self.claimed:
-            raise ValueError("A failed processing attempt must have been claimed.")
+            raise ValueError(
+                "A failed processing attempt must have been claimed."
+            )
 
 
 @dataclass(frozen=True)
@@ -34,7 +36,11 @@ class RunLimits:
     max_case_attempts: int = 3
 
     def __post_init__(self) -> None:
-        if self.max_attempts < 1 or self.max_candidates < 1 or self.max_case_attempts < 1:
+        if (
+            self.max_attempts < 1
+            or self.max_candidates < 1
+            or self.max_case_attempts < 1
+        ):
             raise ValueError("Attempt and candidate limits must be positive.")
         if self.cutoff.tzinfo is not None:
             raise ValueError("Cutoff must be a local Eastern time.")
@@ -52,16 +58,18 @@ class RunSummary:
 
 
 class CandidateSource(Protocol):
-    def next_candidate(self, phase: str) -> Candidate | None:
+    def next_candidate(self, phase: str) -> CandidateCase | None:
         """Return the next candidate without committing its cursor."""
 
-    def acknowledge(self, phase: str, candidate: Candidate) -> None:
+    def acknowledge(self, phase: str, candidate: CandidateCase) -> None:
         """Persist the cursor after the candidate was safely handled."""
 
 
 class CaseProcessor(Protocol):
     def process(self, case_id: int) -> CaseOutcome:
-        """Process or skip a case; propagate errors that require rediscovery."""
+        """
+        Process or skip a case; propagate errors that require rediscovery.
+        """
         ...
 
     def retry(self, case_id: int) -> CaseOutcome:
@@ -78,7 +86,9 @@ class Clock(Protocol):
 def _past_cutoff(clock: Clock, cutoff: time) -> bool:
     now = clock.now()
     if now.tzinfo is None or now.utcoffset() is None:
-        raise ValueError("The specimen processing clock must be timezone-aware.")
+        raise ValueError(
+            "The specimen processing clock must be timezone-aware."
+        )
     return now.astimezone(EASTERN).time() >= cutoff
 
 
@@ -126,7 +136,7 @@ def run_specimen_processing(
                 and not _past_cutoff(clock, limits.cutoff)
             ):
                 logger.info(
-                    "Retrying specimen parsing for case %s (attempt %s of %s).",
+                    "Retrying specimen parsing for case %s (attempt %s of %s).",  # noqa: E501
                     candidate.case_id,
                     case_attempts + 1,
                     limits.max_case_attempts,

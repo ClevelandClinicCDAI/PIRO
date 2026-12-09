@@ -21,7 +21,9 @@ from sqlalchemy.orm import Session
 pytest.importorskip("piro_specimen_parser")
 
 from piro_specimen_parser.repository.errors import CaseBusyError  # noqa: E402
-from piro_specimen_parser.processor.core import SpecimenDiagnosisProcessor  # noqa: E402
+from piro_specimen_parser.processor.core import (
+    SpecimenDiagnosisProcessor,
+)  # noqa: E402
 from piro_specimen_parser.repository.processing_repository import (  # noqa: E402
     ProcessingConfiguration,
 )
@@ -36,7 +38,7 @@ from tasks.specimen_level_parser.specimen_parser_processor import (  # noqa: E40
     TargetedSpecimenCaseProcessor,
 )
 from tasks.specimen_level_parser.specimen_parser_runner import (  # noqa: E402
-    Candidate,
+    CandidateCase,
     RunLimits,
     run_specimen_processing,
 )
@@ -54,10 +56,16 @@ CONFIGURATION = ProcessingConfiguration("v1", "test-model", None, "0.3.0")
 def sql_engine():
     sql_root_value = os.environ.get("PIRO_SPECIMEN_SQL_ROOT")
     if not sql_root_value:
-        pytest.fail("PIRO_SPECIMEN_SQL_ROOT must point to the parser SQL directory.")
+        pytest.fail(
+            "PIRO_SPECIMEN_SQL_ROOT must point to the parser SQL directory."
+        )
     sql_root = Path(sql_root_value).resolve()
-    if not (sql_root / "Table" / "dbo.SpecimenDiagnosisProcessing.Table.sql").is_file():
-        pytest.fail("PIRO_SPECIMEN_SQL_ROOT does not contain the parser schema.")
+    if not (
+        sql_root / "Table" / "dbo.SpecimenDiagnosisProcessing.Table.sql"
+    ).is_file():
+        pytest.fail(
+            "PIRO_SPECIMEN_SQL_ROOT does not contain the parser schema."
+        )
 
     password = "Synthetic1!" + secrets.token_urlsafe(24)
     container_name = "piro-specimen-test-" + uuid4().hex
@@ -142,7 +150,9 @@ def sql_engine():
         while True:
             try:
                 with admin.connect() as connection:
-                    connection.exec_driver_sql("CREATE DATABASE SpecimenAirflowTest")
+                    connection.exec_driver_sql(
+                        "CREATE DATABASE SpecimenAirflowTest"
+                    )
                 break
             except (InterfaceError, OperationalError):
                 if time.monotonic() >= deadline:
@@ -181,7 +191,10 @@ def sql_engine():
             for directory, filename in (
                 ("Table", "dbo.SpecimenDiagnosisProcessingStatus.Table.sql"),
                 ("Table", "dbo.SpecimenDiagnosisMatchMethod.Table.sql"),
-                ("Migration", "dbo.Specimen.AddCaseCompositeKey.Migration.sql"),
+                (
+                    "Migration",
+                    "dbo.Specimen.AddCaseCompositeKey.Migration.sql",
+                ),
                 ("Table", "dbo.SpecimenDiagnosisProcessing.Table.sql"),
                 ("Table", "dbo.SpecimenDiagnosis.Table.sql"),
                 ("Table", "dbo.SpecimenDiagnosisSearch.Table.sql"),
@@ -297,8 +310,9 @@ def test_targeted_retries_preserve_history_and_do_not_restart_next_run(
 
     assert [claim.attempt_number for claim in claims] == [1, 2, 3]
     with sql_engine.connect() as connection:
-        rows = connection.execute(
-            text("""
+        rows = (
+            connection.execute(
+                text("""
                 SELECT p.AttemptNumber, p.AirflowDagRunId, p.AirflowTaskId, s.Code
                 FROM SpecimenDiagnosisProcessing p
                 JOIN SpecimenDiagnosisProcessingStatus s
@@ -306,10 +320,15 @@ def test_targeted_retries_preserve_history_and_do_not_restart_next_run(
                      p.SpecimenDiagnosisProcessingStatusId
                 WHERE p.CaseId = :case_id ORDER BY p.AttemptNumber
             """),
-            {"case_id": case_id},
-        ).mappings().all()
+                {"case_id": case_id},
+            )
+            .mappings()
+            .all()
+        )
     assert [(row["AttemptNumber"], row["Code"]) for row in rows] == [
-        (1, "FAILED"), (2, "FAILED"), (3, "FAILED")
+        (1, "FAILED"),
+        (2, "FAILED"),
+        (3, "FAILED"),
     ]
     assert all(row["AirflowDagRunId"] == "test-run" for row in rows)
     assert all(row["AirflowTaskId"] == "test-task" for row in rows)
@@ -342,7 +361,7 @@ def test_real_processor_failures_are_retried_and_persisted(
 
     class Source:
         def __init__(self):
-            self.pending = Candidate(case_id, "cursor")
+            self.pending = CandidateCase(case_id, "cursor")
 
         def next_candidate(self, phase):
             return self.pending if phase == "recent" else None
@@ -357,14 +376,22 @@ def test_real_processor_failures_are_retried_and_persisted(
 
     source = Source()
     summary = run_specimen_processing(
-        source, TargetedSpecimenCaseProcessor(parser, repo), Clock(), RunLimits()
+        source,
+        TargetedSpecimenCaseProcessor(parser, repo),
+        Clock(),
+        RunLimits(),
     )
-    assert (summary.attempts, summary.failed_attempts, summary.failures) == (3, 3, 1)
+    assert (summary.attempts, summary.failed_attempts, summary.failures) == (
+        3,
+        3,
+        1,
+    )
     assert source.pending is None
     assert f"Specimen parsing failed for case {case_id}" in caplog.text
     with sql_engine.connect() as connection:
-        rows = connection.execute(
-            text("""
+        rows = (
+            connection.execute(
+                text("""
                 SELECT p.AttemptNumber, p.AirflowDagRunId, s.Code
                 FROM SpecimenDiagnosisProcessing p
                 JOIN SpecimenDiagnosisProcessingStatus s
@@ -372,9 +399,15 @@ def test_real_processor_failures_are_retried_and_persisted(
                      p.SpecimenDiagnosisProcessingStatusId
                 WHERE p.CaseId = :case_id ORDER BY p.AttemptNumber
             """),
-            {"case_id": case_id},
-        ).mappings().all()
-    assert [(row["AttemptNumber"], row["Code"], row["AirflowDagRunId"]) for row in rows] == [
+                {"case_id": case_id},
+            )
+            .mappings()
+            .all()
+        )
+    assert [
+        (row["AttemptNumber"], row["Code"], row["AirflowDagRunId"])
+        for row in rows
+    ] == [
         (1, "FAILED", "test-run"),
         (2, "FAILED", "test-run"),
         (3, "FAILED", "test-run"),
@@ -395,14 +428,21 @@ def test_real_processor_can_succeed_after_recorded_failure(
 
     class SyntheticLlm:
         def parse_specimen_diagnoses(self, **kwargs):
-            return json.dumps({
-                "case_id": case_id,
-                "specimen_diagnoses": [
-                    {"specimen_label": "A", "diagnosis_text": "Benign tissue."}
-                ],
-            })
+            return json.dumps(
+                {
+                    "case_id": case_id,
+                    "specimen_diagnoses": [
+                        {
+                            "specimen_label": "A",
+                            "diagnosis_text": "Benign tissue.",
+                        }
+                    ],
+                }
+            )
 
-    parser = SpecimenDiagnosisProcessor(configuration.settings, repo, SyntheticLlm())
+    parser = SpecimenDiagnosisProcessor(
+        configuration.settings, repo, SyntheticLlm()
+    )
     process_claimed = parser._process_claimed_case
     calls = 0
 
@@ -419,8 +459,9 @@ def test_real_processor_can_succeed_after_recorded_failure(
     retry = processor.retry(case_id)
     assert retry.claimed and not retry.failed
     with sql_engine.connect() as connection:
-        rows = connection.execute(
-            text("""
+        rows = (
+            connection.execute(
+                text("""
                 SELECT p.AttemptNumber, p.IsCurrent, s.Code
                 FROM SpecimenDiagnosisProcessing p
                 JOIN SpecimenDiagnosisProcessingStatus s
@@ -428,8 +469,11 @@ def test_real_processor_can_succeed_after_recorded_failure(
                      p.SpecimenDiagnosisProcessingStatusId
                 WHERE p.CaseId = :case_id ORDER BY p.AttemptNumber
             """),
-            {"case_id": case_id},
-        ).mappings().all()
+                {"case_id": case_id},
+            )
+            .mappings()
+            .all()
+        )
     assert rows[0]["Code"] == "FAILED"
     assert rows[1]["Code"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
     assert rows[1]["AttemptNumber"] == 2 and rows[1]["IsCurrent"]
@@ -438,12 +482,17 @@ def test_real_processor_can_succeed_after_recorded_failure(
 def test_retry_does_not_claim_changed_input(repo, sql_engine, case_id):
     claim = repo.claim_case(case_id, "worker", CONFIGURATION)
     repo.save_failure(
-        claim.processing_id, "worker", "TEST", "Synthetic failure",
+        claim.processing_id,
+        "worker",
+        "TEST",
+        "Synthetic failure",
         claim_token=claim.claim_token,
     )
     with sql_engine.begin() as connection:
         connection.execute(
-            text("UPDATE CaseComment SET Text='A. Changed.' WHERE CaseId=:case_id"),
+            text(
+                "UPDATE CaseComment SET Text='A. Changed.' WHERE CaseId=:case_id"
+            ),
             {"case_id": case_id},
         )
     with repo.retry_last_claim(case_id):
@@ -453,10 +502,15 @@ def test_retry_does_not_claim_changed_input(repo, sql_engine, case_id):
     assert changed.processing_id != claim.processing_id
 
 
-def test_retry_does_not_override_a_newer_manual_claim(repo, sql_engine, case_id):
+def test_retry_does_not_override_a_newer_manual_claim(
+    repo, sql_engine, case_id
+):
     claim = repo.claim_case(case_id, "worker", CONFIGURATION)
     repo.save_failure(
-        claim.processing_id, "worker", "TEST", "Synthetic failure",
+        claim.processing_id,
+        "worker",
+        "TEST",
+        "Synthetic failure",
         claim_token=claim.claim_token,
     )
     # Create a separately queued attempt using the parser's supported method.
@@ -484,7 +538,9 @@ def test_concurrent_claims_only_allow_one_owner(repo, case_id):
     assert sum(result is not None for result in results) == 1
 
 
-def test_changed_input_after_failure_creates_new_attempt(repo, sql_engine, case_id):
+def test_changed_input_after_failure_creates_new_attempt(
+    repo, sql_engine, case_id
+):
     claim = repo.claim_case(case_id, "worker", CONFIGURATION)
     repo.save_failure(
         claim.processing_id,
@@ -514,27 +570,35 @@ def test_discovery_recovers_unacknowledged_recent_change(sql_engine, case_id):
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(
-            text("UPDATE [Case] SET UpdateDate=GETDATE() WHERE CaseId=:case_id"),
+            text(
+                "UPDATE [Case] SET UpdateDate=GETDATE() WHERE CaseId=:case_id"
+            ),
             {"case_id": case_id},
         )
-    source = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
-    first = source.next_candidate("recent")
+    source = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
+    first = source.get_next_candidate_case("recent")
     assert first.case_id == case_id
 
-    restarted = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
-    assert restarted.next_candidate("recent") == first
+    restarted = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
+    assert restarted.get_next_candidate_case("recent") == first
     restarted.acknowledge("recent", first)
-    assert restarted.next_candidate("recent") is None
+    assert restarted.get_next_candidate_case("recent") is None
 
 
 def test_historical_discovery_includes_null_accession_and_persists_cursor(
     sql_engine, case_id
 ):
     name = "test-" + uuid4().hex
-    source = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
+    source = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
     processed = []
     while True:
-        candidate = source.next_candidate("historical")
+        candidate = source.get_next_candidate_case("historical")
         if candidate is None:
             break
         processed.append(candidate.case_id)
@@ -542,17 +606,23 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
         if candidate.case_id == case_id:
             break
     assert case_id in processed
-    restarted = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
-    following = restarted.next_candidate("historical")
+    restarted = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
+    following = restarted.get_next_candidate_case("historical")
     assert following is None or following.case_id > case_id
 
 
 def test_concurrent_discovery_state_changes_are_detected(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    first = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
-    second = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
-    candidate = first.next_candidate("historical")
-    assert candidate == second.next_candidate("historical")
+    first = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
+    second = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
+    candidate = first.get_next_candidate_case("historical")
+    assert candidate == second.get_next_candidate_case("historical")
     first.acknowledge("historical", candidate)
     with pytest.raises(RuntimeError, match="changed concurrently"):
         second.acknowledge("historical", candidate)
@@ -610,13 +680,17 @@ def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
             """),
             {"case_id": case_id},
         )
-    source = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
+    source = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
     seen = []
     while True:
-        candidate = source.next_candidate("recent")
+        candidate = source.get_next_candidate_case("recent")
         if candidate is None:
             break
-        seen.append((candidate.case_id, json.loads(candidate.cursor)["recent"][1]))
+        seen.append(
+            (candidate.case_id, json.loads(candidate.cursor)["recent"][1])
+        )
         source.acknowledge("recent", candidate)
     assert seen == [(case_id, 2), (case_id, 3)]
 
@@ -624,7 +698,7 @@ def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
 def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
     name = "test-" + uuid4().hex
     initial = SqlSpecimenCandidateSource(sql_engine, state_name=name)
-    assert initial.next_candidate("recent") is None
+    assert initial.get_next_candidate_case("recent") is None
     with sql_engine.begin() as connection:
         connection.execute(
             text("""
@@ -637,7 +711,7 @@ def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
     next_run = SqlSpecimenCandidateSource(sql_engine, state_name=name)
     seen = []
     while True:
-        candidate = next_run.next_candidate("recent")
+        candidate = next_run.get_next_candidate_case("recent")
         if candidate is None:
             break
         seen.append(candidate.case_id)
@@ -659,11 +733,15 @@ def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
             """),
             {"case_id": case_id},
         )
-    source = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
-    first = source.next_candidate("recent")
+    source = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
+    first = source.get_next_candidate_case("recent")
     source.acknowledge("recent", first)
-    restarted = SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
-    second = restarted.next_candidate("recent")
+    restarted = SqlSpecimenCandidateSource(
+        sql_engine, page_size=1, state_name=name
+    )
+    second = restarted.get_next_candidate_case("recent")
     assert json.loads(first.cursor)["recent"][1] == 2
     assert json.loads(second.cursor)["recent"][1] == 3
 
@@ -702,7 +780,9 @@ def test_service_prioritizes_changed_case_and_persists_result(
 
             return datetime(2026, 12, 9, 6, tzinfo=timezone.utc)
 
-    monkeypatch.setattr(specimen_parser_service, "LlmClient", lambda **_: FakeLlm())
+    monkeypatch.setattr(
+        specimen_parser_service, "LlmClient", lambda **_: FakeLlm()
+    )
     monkeypatch.setattr(specimen_parser_service, "SystemClock", BeforeCutoff)
     values = {
         "SPECIMEN_PARSER_LLM_URL": "https://example.invalid",

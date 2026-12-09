@@ -37,7 +37,7 @@ even when cases are already current or ineligible.
 
 The first run initializes a cursor at the current database time; the historical
 scan covers existing cases, including those without an accession date. Cursor
-state is stored in the `PIRO_SPECIMEN_PARSER_DISCOVERY_V1` entry in
+state is stored in the `PIRO_SPECIMEN_PARSER_STATE` entry in
 `ApplicationConfiguration`. Do not edit or remove that entry while a run is
 active. Stop the DAG before resetting it; resetting restarts the historical
 scan and establishes a new recent baseline. The parser's work keys prevent

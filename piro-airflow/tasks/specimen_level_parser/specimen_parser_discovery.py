@@ -1,4 +1,5 @@
-"""Bounded SQL Server discovery with durable, restartable cursors."""
+"""Code used to retrieve cases for parsing and capture progress in the
+ApplicationConfiguration table in the database."""
 
 import json
 from datetime import datetime, timedelta
@@ -6,10 +7,11 @@ from datetime import datetime, timedelta
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from tasks.specimen_level_parser.specimen_parser_runner import Candidate
+from tasks.specimen_level_parser.specimen_parser_runner import CandidateCase
 
-STATE_NAME = "PIRO_SPECIMEN_PARSER_DISCOVERY_V1"
+STATE_RECORD_NAME = "PIRO_SPECIMEN_PARSER_STATE"
 
+# query for the newest cases in PIRO
 _RECENT_QUERY = text("""
     SELECT TOP (:page_size) events.ChangedAt, events.SourceKind,
            events.SourceId, events.CaseId
@@ -40,6 +42,7 @@ _RECENT_QUERY = text("""
     ORDER BY events.ChangedAt, events.SourceKind, events.SourceId
 """)
 
+# query for historical cases by case ID range
 _HISTORICAL_QUERY = text("""
     SELECT TOP (:page_size) CaseId
       FROM [Case]
@@ -55,19 +58,21 @@ class SqlSpecimenCandidateSource:
         self,
         engine: Engine,
         page_size: int = 100,
-        state_name: str = STATE_NAME,
+        state_name: str = STATE_RECORD_NAME,
         overlap_minutes: int = 5,
     ) -> None:
         if not 1 <= page_size <= 1000:
             raise ValueError("Discovery page size must be between 1 and 1000.")
         if not state_name or len(state_name) > 100:
-            raise ValueError("Discovery state name must contain 1 to 100 characters.")
+            raise ValueError(
+                "Discovery state name must contain 1 to 100 characters."
+            )
         if overlap_minutes < 0:
             raise ValueError("Discovery overlap cannot be negative.")
         self._engine = engine
         self._page_size = page_size
         self._state_name = state_name
-        self._pending: list[Candidate] = []
+        self._pending: list[CandidateCase] = []
         self._pending_phase: str | None = None
 
         with self._engine.begin() as connection:
@@ -89,10 +94,14 @@ class SqlSpecimenCandidateSource:
                 .all()
             )
             if len(rows) > 1:
-                raise RuntimeError("Duplicate specimen discovery state entries.")
+                raise RuntimeError(
+                    "Duplicate specimen discovery state entries."
+                )
             if rows:
                 if not rows[0]["IsActive"]:
-                    raise RuntimeError("The specimen discovery state is inactive.")
+                    raise RuntimeError(
+                        "The specimen discovery state is inactive."
+                    )
                 self._state_id = rows[0]["ApplicationConfigurationId"]
                 self._raw_state = rows[0]["ConfigValue"]
                 self._state = self._decode_state(self._raw_state)
@@ -110,7 +119,7 @@ class SqlSpecimenCandidateSource:
                             (ConfigName, ConfigValue, IsActive, CreateDate, CreateBy)
                         OUTPUT INSERTED.ApplicationConfigurationId
                         VALUES (:name, :value, 1, GETDATE(), 'piro-airflow')
-                    """),
+                    """),  # noqa:E501
                     {"name": state_name, "value": self._raw_state},
                 ).scalar_one()
 
@@ -118,9 +127,9 @@ class SqlSpecimenCandidateSource:
             raise RuntimeError("Specimen discovery clock moved backwards.")
         if not self._state["recent_sweep_open"]:
             state = self._state.copy()
-            overlap_start = datetime.fromisoformat(state["recent"][0]) - timedelta(
-                minutes=overlap_minutes
-            )
+            overlap_start = datetime.fromisoformat(
+                state["recent"][0]
+            ) - timedelta(minutes=overlap_minutes)
             state["recent"] = [overlap_start.isoformat(), 0, 0]
             state["recent_sweep_open"] = True
             self._save_state(state)
@@ -132,10 +141,14 @@ class SqlSpecimenCandidateSource:
 
     @staticmethod
     def _encode_state(state: dict) -> str:
+        """Generate a JSON string from a dict representing the state."""
+
         return json.dumps(state, separators=(",", ":"), sort_keys=True)
 
     @staticmethod
     def _decode_state(raw: str) -> dict:
+        """Parse JSON state values into a dict, and validate the values."""
+
         try:
             state = json.loads(raw)
             recent = state["recent"]
@@ -157,12 +170,17 @@ class SqlSpecimenCandidateSource:
                 raise ValueError("Invalid cursor values.")
             parsed = datetime.fromisoformat(recent[0])
             if parsed.tzinfo is not None:
-                raise ValueError("Database timestamps must not contain a timezone.")
+                raise ValueError(
+                    "Database timestamps must not contain a timezone."
+                )
             return state
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise RuntimeError("Invalid specimen discovery state.") from exc
 
     def _save_state(self, state: dict) -> None:
+        """Save state values to the database, in the ApplicationConfiguration
+        table."""
+
         new_value = self._encode_state(state)
         with self._engine.begin() as connection:
             rows = (
@@ -183,7 +201,9 @@ class SqlSpecimenCandidateSource:
                 or not rows[0]["IsActive"]
                 or rows[0]["ConfigValue"] != self._raw_state
             ):
-                raise RuntimeError("Specimen discovery state changed concurrently.")
+                raise RuntimeError(
+                    "Specimen discovery state changed concurrently."
+                )
             result = connection.execute(
                 text("""
                     UPDATE ApplicationConfiguration
@@ -194,16 +214,20 @@ class SqlSpecimenCandidateSource:
                 {"value": new_value, "id": self._state_id},
             )
             if result.rowcount != 1:
-                raise RuntimeError("Unable to persist specimen discovery state.")
+                raise RuntimeError(
+                    "Unable to persist specimen discovery state."
+                )
         self._state = state
         self._raw_state = new_value
 
-    def next_candidate(self, phase: str) -> Candidate | None:
+    def get_next_candidate_case(self, phase: str) -> CandidateCase | None:
         if phase not in ("recent", "historical"):
             raise ValueError(f"Unknown specimen discovery phase {phase!r}.")
         if self._pending:
             if phase != self._pending_phase:
-                raise RuntimeError("Cannot change phase with pending candidates.")
+                raise RuntimeError(
+                    "Cannot change phase with pending candidates."
+                )
             return self._pending[0]
 
         with self._engine.connect() as connection:
@@ -224,7 +248,7 @@ class SqlSpecimenCandidateSource:
                     .all()
                 )
                 self._pending = [
-                    Candidate(
+                    CandidateCase(
                         row["CaseId"],
                         self._encode_state(
                             {
@@ -252,7 +276,9 @@ class SqlSpecimenCandidateSource:
                     .all()
                 )
                 self._pending = [
-                    Candidate(case_id, self._encode_state({"historical": case_id}))
+                    CandidateCase(
+                        case_id, self._encode_state({"historical": case_id})
+                    )
                     for case_id in rows
                 ]
 
@@ -271,13 +297,15 @@ class SqlSpecimenCandidateSource:
             self._save_state(state)
         return None
 
-    def acknowledge(self, phase: str, candidate: Candidate) -> None:
+    def acknowledge(self, phase: str, candidate: CandidateCase) -> None:
         if (
             phase != self._pending_phase
             or not self._pending
             or candidate != self._pending[0]
         ):
-            raise RuntimeError("Cannot acknowledge an unexpected specimen candidate.")
+            raise RuntimeError(
+                "Cannot acknowledge an unexpected specimen candidate."
+            )
         state = self._state.copy()
         state[phase] = json.loads(candidate.cursor)[phase]
         self._save_state(state)
