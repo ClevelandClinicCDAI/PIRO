@@ -1,6 +1,8 @@
 """Master DAG configuration file for the 'piro-airflow' project."""
 
 import json
+from importlib.util import find_spec
+
 import pendulum
 from airflow.sdk import dag, Variable
 from tasks.rtf_to_plain_text_task import rtf_to_plain_text_task
@@ -398,6 +400,28 @@ def ssis_full_load():
 def linked_order_backfill():
 
     linked_order_backfill_task()
+
+
+if find_spec("piro_specimen_parser") is not None:
+    from tasks.specimen_parser_task import specimen_parser_task
+
+    @dag(
+        description="Process recent and historical specimen diagnoses.",
+        schedule="0 1 * * *",
+        start_date=pendulum.datetime(2025, 1, 1, tz="US/Eastern"),
+        max_active_runs=1,
+        catchup=False,
+        is_paused_upon_creation=True,
+        tags=["Specimen", "Annotation"],
+        default_args={
+            "email": DEVELOPER_EMAILS,
+            "email_on_failure": EMAIL_ON_FAILURE,
+        },
+    )
+    def specimen_diagnosis_processing():
+        specimen_parser_task()
+
+    specimen_diagnosis_processing()
 
 
 # DAG Instantiation
