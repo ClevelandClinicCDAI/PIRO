@@ -128,6 +128,26 @@ def test_forced_claim_is_forbidden(repository):
         repo.claim_case(7, "worker", "config", force=True)
 
 
+def test_retry_requires_a_previous_claim_and_matching_case(repository):
+    repo, _ = repository
+    with pytest.raises(RuntimeError, match="No previous"):
+        with repo.retry_last_claim(7):
+            pass
+    repo._last_claim = (SimpleNamespace(case_id=7), "key")
+    with pytest.raises(RuntimeError, match="different"):
+        with repo.retry_last_claim(8):
+            pass
+
+
+def test_retry_authorization_is_cleared_after_exception(repository):
+    repo, _ = repository
+    repo._last_claim = (SimpleNamespace(case_id=7), "key")
+    with pytest.raises(RuntimeError, match="failure"):
+        with repo.retry_last_claim(7):
+            raise RuntimeError("failure")
+    assert repo._retry_claim is None
+
+
 def test_unsupported_version_fails_visibly():
     with patch("tasks.specimen_parser_repository.parser_version", "0.4.0"):
         with pytest.raises(RuntimeError, match="Unsupported"):

@@ -59,15 +59,25 @@ source timestamp behavior, volume, and throughput before enabling the DAG.
 The 24-hour goal and completion before business hours depend on measured
 capacity and are not guarantees.
 
-Failed inputs are **not retried automatically**. The task reports failed
-attempts and fails after completing the run. Review parser processing records
-and correct the cause before manually requeuing. The parser CLI's
+For each newly claimed case, the task can retry failures immediately in the
+same run, up to three total attempts by default. Each retry creates its own
+processing record, consumes the shared attempt budget, and is subject to the
+cutoff. Failed attempts remain in the database even if a later attempt succeeds.
+If the case still fails, or the budget or cutoff prevents another retry, the
+case is logged as failed and the task fails after completing the run. Subsequent
+DAG runs do not automatically retry the same failed input; a changed source or
+parser configuration is a new input. A task interruption also ends the
+automatic retry opportunity; expired claims are marked failed. Review parser
+processing records and correct the cause before manually requeuing. The parser CLI's
 `retry-failed` command is global and can requeue multiple failures; review its
-scope before using it. A manually queued newer attempt is processed when
+scope before using it. Its `--max-attempts` must be greater than the latest
+attempt number, including automatic retries, for a failed case to qualify.
+A manually queued newer attempt is processed when
 change discovery or historical reconciliation next reaches the case, which
-may not be the next DAG run. Expired claims are marked failed and require the same
-intervention. Airflow run and task IDs are attached atomically to claimed
-processing rows. Aggregate counts, elapsed time, stop reason, and recent
+may not be the next DAG run; that attempt is also eligible for immediate
+within-run retries. Airflow run and task IDs are attached atomically to claimed
+processing rows. Aggregate counts distinguish failed attempts from cases still
+failed after retries. Elapsed time, stop reason, and recent
 cursor lag are logged; cursor lag is not an exact backlog age. Investigate
 warnings about an unexhausted recent backlog and configure `DEVELOPER_EMAILS`
 for task failure alerts.
@@ -91,6 +101,7 @@ the existing SQLAlchemy database connection. Set these additional variables:
 | `SPECIMEN_PARSER_PROMPT_VERSION` | `v1` | Parser prompt version; changes trigger reprocessing. |
 | `SPECIMEN_PARSER_CLAIM_STALE_MINUTES` | `60` | Heartbeat expiration threshold. |
 | `SPECIMEN_PARSER_MAX_ATTEMPTS` | `5000` | Maximum claimed attempts per run. |
+| `SPECIMEN_PARSER_MAX_CASE_ATTEMPTS` | `3` | Maximum total attempts per case operation in one run, including the first; set to `1` to disable automatic retries. |
 | `SPECIMEN_PARSER_MAX_CANDIDATES` | `20000` | Maximum candidates examined per run, including skips. |
 | `SPECIMEN_PARSER_DISCOVERY_PAGE_SIZE` | `100` | SQL page size, from 1 through 1,000. |
 | `SPECIMEN_PARSER_RECENT_OVERLAP_MINUTES` | `5` | Minutes of overlap after a completed recent scan, from 0 through 1,440. |

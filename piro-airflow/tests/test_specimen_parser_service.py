@@ -35,6 +35,19 @@ def test_configuration_maps_piro_and_llm_without_environment_leakage(monkeypatch
     assert config.settings.llm_provider == "generic"
     assert config.limits.max_attempts == 5000
     assert config.limits.max_candidates == 20000
+    assert config.limits.max_case_attempts == 3
+
+
+def test_case_attempt_limit_is_configurable():
+    config = load_run_configuration(
+        variables({
+            "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
+            "SPECIMEN_PARSER_LLM_MODEL": "model",
+            "SPECIMEN_PARSER_MAX_CASE_ATTEMPTS": "5",
+        }),
+        DATABASE,
+    )
+    assert config.limits.max_case_attempts == 5
 
 
 @pytest.mark.parametrize(
@@ -55,6 +68,14 @@ def test_configuration_maps_piro_and_llm_without_environment_leakage(monkeypatch
                 "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
                 "SPECIMEN_PARSER_LLM_MODEL": "model",
                 "SPECIMEN_PARSER_MAX_ATTEMPTS": "0",
+            },
+            "positive",
+        ),
+        (
+            {
+                "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
+                "SPECIMEN_PARSER_LLM_MODEL": "model",
+                "SPECIMEN_PARSER_MAX_CASE_ATTEMPTS": "0",
             },
             "positive",
         ),

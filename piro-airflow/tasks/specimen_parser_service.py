@@ -133,6 +133,9 @@ def load_run_configuration(
         cutoff=time.fromisoformat(
             _optional_variable(read_variable, "SPECIMEN_PARSER_CUTOFF_EASTERN", "07:00")
         ),
+        max_case_attempts=int(
+            _optional_variable(read_variable, "SPECIMEN_PARSER_MAX_CASE_ATTEMPTS", "3")
+        ),
     )
     page_size = int(
         _optional_variable(read_variable, "SPECIMEN_PARSER_DISCOVERY_PAGE_SIZE", "100")
@@ -184,16 +187,17 @@ def run_specimen_parser(
     )
     summary = run_specimen_processing(
         source,
-        TargetedSpecimenCaseProcessor(processor),
+        TargetedSpecimenCaseProcessor(processor, repository),
         SystemClock(),
         configuration.limits,
     )
     logger.info(
-        "Specimen run: candidates=%s attempts=%s failures=%s "
+        "Specimen run: candidates=%s attempts=%s failed_attempts=%s failures=%s "
         "recent_exhausted=%s historical_exhausted=%s stop_reason=%s "
         "elapsed_seconds=%.1f recent_cursor_lag_seconds=%.1f",
         summary.candidates,
         summary.attempts,
+        summary.failed_attempts,
         summary.failures,
         summary.recent_exhausted,
         summary.historical_exhausted,
@@ -209,7 +213,7 @@ def run_specimen_parser(
         )
     if summary.failures:
         raise RuntimeError(
-            f"{summary.failures} specimen parsing attempts failed; "
+            f"{summary.failures} specimen cases failed; "
             "manual intervention is required."
         )
     return summary

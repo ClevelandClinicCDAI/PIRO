@@ -7,6 +7,7 @@ import secrets
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from itertools import count
 from pathlib import Path
 from threading import Barrier
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session
 pytest.importorskip("piro_specimen_parser")
 
 from piro_specimen_parser.repository.errors import CaseBusyError  # noqa: E402
+from piro_specimen_parser.processor.core import SpecimenDiagnosisProcessor  # noqa: E402
 from piro_specimen_parser.repository.processing_repository import (  # noqa: E402
     ProcessingConfiguration,
 )
@@ -28,6 +30,12 @@ from tasks.specimen_parser_repository import (  # noqa: E402
     AirflowSpecimenProcessingRepository,
 )
 from tasks.specimen_parser_discovery import SqlSpecimenCandidateSource  # noqa: E402
+from tasks.specimen_parser_processor import TargetedSpecimenCaseProcessor  # noqa: E402
+from tasks.specimen_parser_runner import (  # noqa: E402
+    Candidate,
+    RunLimits,
+    run_specimen_processing,
+)
 from tasks import specimen_parser_service  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
@@ -264,6 +272,199 @@ def test_claim_attribution_and_manual_retry(repo, sql_engine, case_id):
     assert retry.processing_id != claim.processing_id
 
 
+def test_targeted_retries_preserve_history_and_do_not_restart_next_run(
+    repo, sql_engine, case_id
+):
+    claims = []
+    for index in range(3):
+        if index == 0:
+            claim = repo.claim_case(case_id, "worker", CONFIGURATION)
+        else:
+            with repo.retry_last_claim(case_id):
+                claim = repo.claim_case(case_id, "worker", CONFIGURATION)
+        claims.append(claim)
+        repo.save_failure(
+            claim.processing_id,
+            "worker",
+            "TEST",
+            "Synthetic failure",
+            claim_token=claim.claim_token,
+        )
+
+    assert [claim.attempt_number for claim in claims] == [1, 2, 3]
+    with sql_engine.connect() as connection:
+        rows = connection.execute(
+            text("""
+                SELECT p.AttemptNumber, p.AirflowDagRunId, p.AirflowTaskId, s.Code
+                FROM SpecimenDiagnosisProcessing p
+                JOIN SpecimenDiagnosisProcessingStatus s
+                  ON s.SpecimenDiagnosisProcessingStatusId =
+                     p.SpecimenDiagnosisProcessingStatusId
+                WHERE p.CaseId = :case_id ORDER BY p.AttemptNumber
+            """),
+            {"case_id": case_id},
+        ).mappings().all()
+    assert [(row["AttemptNumber"], row["Code"]) for row in rows] == [
+        (1, "FAILED"), (2, "FAILED"), (3, "FAILED")
+    ]
+    assert all(row["AirflowDagRunId"] == "test-run" for row in rows)
+    assert all(row["AirflowTaskId"] == "test-task" for row in rows)
+    next_run = AirflowSpecimenProcessingRepository(
+        lambda: Session(sql_engine), "next-run", "test-task"
+    )
+    assert next_run.claim_case(case_id, "worker", CONFIGURATION) is None
+    with pytest.raises(RuntimeError, match="No previous"):
+        with next_run.retry_last_claim(case_id):
+            pass
+
+
+def test_real_processor_failures_are_retried_and_persisted(
+    repo, sql_engine, case_id, monkeypatch, caplog
+):
+    variables = {
+        "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
+        "SPECIMEN_PARSER_LLM_MODEL": "test-model",
+    }
+    configuration = specimen_parser_service.load_run_configuration(
+        lambda name, default: variables.get(name, default),
+        ("server", "", "database", "user", "password"),
+    )
+    parser = SpecimenDiagnosisProcessor(configuration.settings, repo, None)
+
+    def fail_processing(claimed, check_claim):
+        raise ValueError("Synthetic processing error")
+
+    monkeypatch.setattr(parser, "_process_claimed_case", fail_processing)
+
+    class Source:
+        def __init__(self):
+            self.pending = Candidate(case_id, "cursor")
+
+        def next_candidate(self, phase):
+            return self.pending if phase == "recent" else None
+
+        def acknowledge(self, phase, candidate):
+            assert phase == "recent" and candidate == self.pending
+            self.pending = None
+
+    class Clock:
+        def now(self):
+            return datetime(2026, 12, 9, 6, tzinfo=timezone.utc)
+
+    source = Source()
+    summary = run_specimen_processing(
+        source, TargetedSpecimenCaseProcessor(parser, repo), Clock(), RunLimits()
+    )
+    assert (summary.attempts, summary.failed_attempts, summary.failures) == (3, 3, 1)
+    assert source.pending is None
+    assert f"Specimen parsing failed for case {case_id}" in caplog.text
+    with sql_engine.connect() as connection:
+        rows = connection.execute(
+            text("""
+                SELECT p.AttemptNumber, p.AirflowDagRunId, s.Code
+                FROM SpecimenDiagnosisProcessing p
+                JOIN SpecimenDiagnosisProcessingStatus s
+                  ON s.SpecimenDiagnosisProcessingStatusId =
+                     p.SpecimenDiagnosisProcessingStatusId
+                WHERE p.CaseId = :case_id ORDER BY p.AttemptNumber
+            """),
+            {"case_id": case_id},
+        ).mappings().all()
+    assert [(row["AttemptNumber"], row["Code"], row["AirflowDagRunId"]) for row in rows] == [
+        (1, "FAILED", "test-run"),
+        (2, "FAILED", "test-run"),
+        (3, "FAILED", "test-run"),
+    ]
+
+
+def test_real_processor_can_succeed_after_recorded_failure(
+    repo, sql_engine, case_id, monkeypatch
+):
+    variables = {
+        "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
+        "SPECIMEN_PARSER_LLM_MODEL": "test-model",
+    }
+    configuration = specimen_parser_service.load_run_configuration(
+        lambda name, default: variables.get(name, default),
+        ("server", "", "database", "user", "password"),
+    )
+
+    class SyntheticLlm:
+        def parse_specimen_diagnoses(self, **kwargs):
+            return json.dumps({
+                "case_id": case_id,
+                "specimen_diagnoses": [
+                    {"specimen_label": "A", "diagnosis_text": "Benign tissue."}
+                ],
+            })
+
+    parser = SpecimenDiagnosisProcessor(configuration.settings, repo, SyntheticLlm())
+    process_claimed = parser._process_claimed_case
+    calls = 0
+
+    def fail_once(claimed, check_claim):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("Synthetic processing error")
+        return process_claimed(claimed, check_claim)
+
+    monkeypatch.setattr(parser, "_process_claimed_case", fail_once)
+    processor = TargetedSpecimenCaseProcessor(parser, repo)
+    assert processor.process(case_id).failed
+    retry = processor.retry(case_id)
+    assert retry.claimed and not retry.failed
+    with sql_engine.connect() as connection:
+        rows = connection.execute(
+            text("""
+                SELECT p.AttemptNumber, p.IsCurrent, s.Code
+                FROM SpecimenDiagnosisProcessing p
+                JOIN SpecimenDiagnosisProcessingStatus s
+                  ON s.SpecimenDiagnosisProcessingStatusId =
+                     p.SpecimenDiagnosisProcessingStatusId
+                WHERE p.CaseId = :case_id ORDER BY p.AttemptNumber
+            """),
+            {"case_id": case_id},
+        ).mappings().all()
+    assert rows[0]["Code"] == "FAILED"
+    assert rows[1]["Code"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
+    assert rows[1]["AttemptNumber"] == 2 and rows[1]["IsCurrent"]
+
+
+def test_retry_does_not_claim_changed_input(repo, sql_engine, case_id):
+    claim = repo.claim_case(case_id, "worker", CONFIGURATION)
+    repo.save_failure(
+        claim.processing_id, "worker", "TEST", "Synthetic failure",
+        claim_token=claim.claim_token,
+    )
+    with sql_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE CaseComment SET Text='A. Changed.' WHERE CaseId=:case_id"),
+            {"case_id": case_id},
+        )
+    with repo.retry_last_claim(case_id):
+        assert repo.claim_case(case_id, "worker", CONFIGURATION) is None
+    changed = repo.claim_case(case_id, "worker", CONFIGURATION)
+    assert changed.attempt_number == 1
+    assert changed.processing_id != claim.processing_id
+
+
+def test_retry_does_not_override_a_newer_manual_claim(repo, sql_engine, case_id):
+    claim = repo.claim_case(case_id, "worker", CONFIGURATION)
+    repo.save_failure(
+        claim.processing_id, "worker", "TEST", "Synthetic failure",
+        claim_token=claim.claim_token,
+    )
+    # Create a separately queued attempt using the parser's supported method.
+    # Other failed test cases may also be requeued by this global operation.
+    assert repo.requeue_failed(3, "operator") >= 1
+    with repo.retry_last_claim(case_id):
+        assert repo.claim_case(case_id, "worker", CONFIGURATION) is None
+    manual = repo.claim_case(case_id, "worker", CONFIGURATION)
+    assert manual.attempt_number == 2
+    assert manual.processing_id != claim.processing_id
+
+
 def test_concurrent_claims_only_allow_one_owner(repo, case_id):
     barrier = Barrier(2)
 
@@ -430,7 +631,14 @@ def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
             {"case_id": case_id},
         )
     next_run = SqlSpecimenCandidateSource(sql_engine, state_name=name)
-    assert next_run.next_candidate("recent").case_id == case_id
+    seen = []
+    while True:
+        candidate = next_run.next_candidate("recent")
+        if candidate is None:
+            break
+        seen.append(candidate.case_id)
+        next_run.acknowledge("recent", candidate)
+    assert case_id in seen
 
 
 def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):

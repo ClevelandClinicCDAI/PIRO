@@ -32,6 +32,7 @@ def specimen_parser_task():
         return {
             "candidates": summary.candidates,
             "attempts": summary.attempts,
+            "failed_attempts": summary.failed_attempts,
             "failures": summary.failures,
             "stop_reason": summary.stop_reason,
         }

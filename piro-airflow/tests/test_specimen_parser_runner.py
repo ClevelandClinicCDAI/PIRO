@@ -78,11 +78,80 @@ def test_failed_attempt_uses_budget_and_remains_visible(clock):
     source = FakeSource(recent=[candidate(1)])
     processor = Mock()
     processor.process.return_value = CaseOutcome(claimed=True, failed=True)
-    summary = run_specimen_processing(source, processor, clock, RunLimits())
+    summary = run_specimen_processing(    source, processor, clock, RunLimits(max_case_attempts=1))
     assert summary.attempts == 1
     assert summary.failures == 1
+    assert summary.failed_attempts == 1
     assert summary.recent_exhausted and summary.historical_exhausted
     assert summary.stop_reason == "exhausted"
+
+
+def test_retry_success_counts_attempts_but_not_final_failure(clock):
+    source = FakeSource(recent=[candidate(1)])
+    processor = Mock()
+    processor.process.return_value = CaseOutcome(claimed=True, failed=True)
+    processor.retry.side_effect = [
+        CaseOutcome(claimed=True, failed=True),
+        CaseOutcome(claimed=True),
+    ]
+    summary = run_specimen_processing(source, processor, clock, RunLimits())
+    assert (summary.candidates, summary.attempts, summary.failed_attempts) == (1, 3, 2)
+    assert summary.failures == 0
+    assert source.acknowledged == [("recent", 1)]
+    assert processor.retry.call_count == 2
+
+
+def test_retries_stop_at_case_limit_and_report_failure(clock):
+    source = FakeSource(recent=[candidate(1)])
+    processor = Mock()
+    processor.process.return_value = CaseOutcome(claimed=True, failed=True)
+    processor.retry.return_value = CaseOutcome(claimed=True, failed=True)
+    summary = run_specimen_processing(
+        source, processor, clock, RunLimits(max_case_attempts=2)
+    )
+    assert (summary.attempts, summary.failed_attempts, summary.failures) == (2, 2, 1)
+    processor.retry.assert_called_once_with(1)
+
+
+def test_retries_respect_shared_attempt_budget(clock):
+    source = FakeSource(recent=[candidate(1), candidate(2)])
+    processor = Mock()
+    processor.process.return_value = CaseOutcome(claimed=True, failed=True)
+    processor.retry.return_value = CaseOutcome(claimed=True, failed=True)
+    summary = run_specimen_processing(
+        source, processor, clock, RunLimits(max_attempts=2)
+    )
+    assert (summary.attempts, summary.failures, summary.stop_reason) == (
+        2, 1, "attempt_limit"
+    )
+    assert source.acknowledged == [("recent", 1)]
+    assert source.pending["recent"] == [candidate(2)]
+
+
+def test_retries_stop_at_cutoff_and_acknowledge_failed_case(clock):
+    source = FakeSource(recent=[candidate(1)])
+    processor = Mock()
+    processor.process.return_value = CaseOutcome(claimed=True, failed=True)
+    clock.now = Mock(side_effect=[
+        datetime(2026, 12, 9, 11, 59, tzinfo=timezone.utc),
+        datetime(2026, 12, 9, 11, 59, tzinfo=timezone.utc),
+        datetime(2026, 12, 9, 12, tzinfo=timezone.utc),
+        datetime(2026, 12, 9, 12, tzinfo=timezone.utc),
+    ])
+    summary = run_specimen_processing(source, processor, clock, RunLimits())
+    assert (summary.attempts, summary.failures, summary.stop_reason) == (1, 1, "cutoff")
+    processor.retry.assert_not_called()
+    assert source.acknowledged == [("recent", 1)]
+
+
+def test_unavailable_retry_preserves_original_failure(clock):
+    source = FakeSource(recent=[candidate(1)])
+    processor = Mock()
+    processor.process.return_value = CaseOutcome(claimed=True, failed=True)
+    processor.retry.return_value = CaseOutcome(claimed=False)
+    summary = run_specimen_processing(source, processor, clock, RunLimits())
+    assert (summary.attempts, summary.failed_attempts, summary.failures) == (1, 1, 1)
+    processor.retry.assert_called_once_with(1)
 
 
 def test_processing_error_does_not_acknowledge_candidate(clock):
@@ -135,7 +204,12 @@ def test_naive_clock_is_rejected():
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"max_attempts": 0}, {"max_candidates": 0}, {"cutoff": time(tzinfo=timezone.utc)}],
+    [
+        {"max_attempts": 0},
+        {"max_candidates": 0},
+        {"max_case_attempts": 0},
+        {"cutoff": time(tzinfo=timezone.utc)},
+    ],
 )
 def test_invalid_limits_are_rejected(kwargs):
     with pytest.raises(ValueError):
