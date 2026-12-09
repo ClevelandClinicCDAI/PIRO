@@ -1,5 +1,10 @@
 """Code used to retrieve cases for parsing and capture progress in the
-ApplicationConfiguration table in the database."""
+ApplicationConfiguration table in the database.
+
+"STATE", in the context of this file, refers to data persisted in the database
+representing the state of processed cases.  The database record in the
+ApplicationConfiguration table records progress, preventing reprocessing of
+cases."""
 
 import json
 from datetime import datetime, timedelta
@@ -51,7 +56,7 @@ _HISTORICAL_QUERY = text("""
 """)
 
 
-class SqlSpecimenCandidateSource:
+class CandidateCaseGetter:
     """Track recent changes and cyclic historical scans in PIRO."""
 
     def __init__(

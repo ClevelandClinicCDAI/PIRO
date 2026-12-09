@@ -21,9 +21,9 @@ from sqlalchemy.orm import Session
 pytest.importorskip("piro_specimen_parser")
 
 from piro_specimen_parser.repository.errors import CaseBusyError  # noqa: E402
-from piro_specimen_parser.processor.core import (
+from piro_specimen_parser.processor.core import (  # noqa: E402
     SpecimenDiagnosisProcessor,
-)  # noqa: E402
+)
 from piro_specimen_parser.repository.processing_repository import (  # noqa: E402
     ProcessingConfiguration,
 )
@@ -31,8 +31,8 @@ from piro_specimen_parser.repository.processing_repository import (  # noqa: E40
 from tasks.specimen_level_parser.specimen_parser_repository import (  # noqa: E402
     AirflowSpecimenProcessingRepository,
 )
-from tasks.specimen_level_parser.specimen_parser_discovery import (  # noqa: E402
-    SqlSpecimenCandidateSource,
+from tasks.specimen_level_parser.case_getter import (  # noqa: E402
+    CandidateCaseGetter,
 )
 from tasks.specimen_level_parser.specimen_parser_processor import (  # noqa: E402
     TargetedSpecimenCaseProcessor,
@@ -566,7 +566,7 @@ def test_changed_input_after_failure_creates_new_attempt(
 
 def test_discovery_recovers_unacknowledged_recent_change(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
+    CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(
@@ -575,13 +575,11 @@ def test_discovery_recovers_unacknowledged_recent_change(sql_engine, case_id):
             ),
             {"case_id": case_id},
         )
-    source = SqlSpecimenCandidateSource(
-        sql_engine, page_size=1, state_name=name
-    )
+    source = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("recent")
     assert first.case_id == case_id
 
-    restarted = SqlSpecimenCandidateSource(
+    restarted = CandidateCaseRetriever(
         sql_engine, page_size=1, state_name=name
     )
     assert restarted.get_next_candidate_case("recent") == first
@@ -593,9 +591,7 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
     sql_engine, case_id
 ):
     name = "test-" + uuid4().hex
-    source = SqlSpecimenCandidateSource(
-        sql_engine, page_size=1, state_name=name
-    )
+    source = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
     processed = []
     while True:
         candidate = source.get_next_candidate_case("historical")
@@ -606,7 +602,7 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
         if candidate.case_id == case_id:
             break
     assert case_id in processed
-    restarted = SqlSpecimenCandidateSource(
+    restarted = CandidateCaseRetriever(
         sql_engine, page_size=1, state_name=name
     )
     following = restarted.get_next_candidate_case("historical")
@@ -615,12 +611,8 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
 
 def test_concurrent_discovery_state_changes_are_detected(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    first = SqlSpecimenCandidateSource(
-        sql_engine, page_size=1, state_name=name
-    )
-    second = SqlSpecimenCandidateSource(
-        sql_engine, page_size=1, state_name=name
-    )
+    first = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
+    second = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
     candidate = first.get_next_candidate_case("historical")
     assert candidate == second.get_next_candidate_case("historical")
     first.acknowledge("historical", candidate)
@@ -641,7 +633,7 @@ def test_duplicate_discovery_state_is_rejected(sql_engine):
             {"name": name},
         )
     with pytest.raises(RuntimeError, match="Duplicate"):
-        SqlSpecimenCandidateSource(sql_engine, state_name=name)
+        CandidateCaseRetriever(sql_engine, state_name=name)
 
 
 def test_concurrent_discovery_initialization_creates_one_state(sql_engine):
@@ -650,7 +642,7 @@ def test_concurrent_discovery_initialization_creates_one_state(sql_engine):
 
     def initialize(_):
         barrier.wait()
-        return SqlSpecimenCandidateSource(sql_engine, state_name=name)
+        return CandidateCaseRetriever(sql_engine, state_name=name)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         sources = list(executor.map(initialize, (1, 2)))
@@ -668,7 +660,7 @@ def test_concurrent_discovery_initialization_creates_one_state(sql_engine):
 
 def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
+    CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(
@@ -680,9 +672,7 @@ def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
             """),
             {"case_id": case_id},
         )
-    source = SqlSpecimenCandidateSource(
-        sql_engine, page_size=1, state_name=name
-    )
+    source = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
     seen = []
     while True:
         candidate = source.get_next_candidate_case("recent")
@@ -697,7 +687,7 @@ def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
 
 def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    initial = SqlSpecimenCandidateSource(sql_engine, state_name=name)
+    initial = CandidateCaseRetriever(sql_engine, state_name=name)
     assert initial.get_next_candidate_case("recent") is None
     with sql_engine.begin() as connection:
         connection.execute(
@@ -708,7 +698,7 @@ def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
             """),
             {"case_id": case_id},
         )
-    next_run = SqlSpecimenCandidateSource(sql_engine, state_name=name)
+    next_run = CandidateCaseRetriever(sql_engine, state_name=name)
     seen = []
     while True:
         candidate = next_run.get_next_candidate_case("recent")
@@ -721,7 +711,7 @@ def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
 
 def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    SqlSpecimenCandidateSource(sql_engine, page_size=1, state_name=name)
+    CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(
@@ -733,12 +723,10 @@ def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
             """),
             {"case_id": case_id},
         )
-    source = SqlSpecimenCandidateSource(
-        sql_engine, page_size=1, state_name=name
-    )
+    source = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("recent")
     source.acknowledge("recent", first)
-    restarted = SqlSpecimenCandidateSource(
+    restarted = CandidateCaseRetriever(
         sql_engine, page_size=1, state_name=name
     )
     second = restarted.get_next_candidate_case("recent")
@@ -749,7 +737,7 @@ def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
 def test_service_prioritizes_changed_case_and_persists_result(
     sql_engine, case_id, monkeypatch
 ):
-    SqlSpecimenCandidateSource(sql_engine)
+    CandidateCaseRetriever(sql_engine)
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(

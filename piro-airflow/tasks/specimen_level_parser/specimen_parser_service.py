@@ -14,7 +14,9 @@ from piro_specimen_parser.processor.core import SpecimenDiagnosisProcessor
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from tasks.specimen_level_parser.specimen_parser_discovery import SqlSpecimenCandidateSource
+from tasks.specimen_level_parser.case_getter import (
+    CandidateCaseGetter,
+)
 from tasks.specimen_level_parser.specimen_parser_processor import (
     TargetedSpecimenCaseProcessor,
 )
@@ -46,7 +48,9 @@ def _required_variable(read_variable: VariableReader, name: str) -> str:
     return value.strip()
 
 
-def _optional_variable(read_variable: VariableReader, name: str, default: str) -> str:
+def _optional_variable(
+    read_variable: VariableReader, name: str, default: str
+) -> str:
     value = read_variable(name, default)
     if not isinstance(value, str):
         raise ValueError(f"Airflow variable {name} must be a string.")
@@ -66,16 +70,23 @@ def load_run_configuration(
 ) -> SpecimenRunConfiguration:
     server, instance, database_name, username, password = database
     if not all((server, database_name, username, password)):
-        raise ValueError("PIRO database connection settings must be configured.")
+        raise ValueError(
+            "PIRO database connection settings must be configured."
+        )
     database_server = f"{server}\\{instance}" if instance else server
 
     provider = _optional_variable(
         read_variable, "SPECIMEN_PARSER_LLM_PROVIDER", "generic"
     ).lower()
     if provider not in ("generic", "azure"):
-        raise ValueError("Specimen parser LLM provider must be generic or azure.")
+        raise ValueError(
+            "Specimen parser LLM provider must be generic or azure."
+        )
     api_version = (
-        _optional_variable(read_variable, "SPECIMEN_PARSER_LLM_API_VERSION", "") or None
+        _optional_variable(
+            read_variable, "SPECIMEN_PARSER_LLM_API_VERSION", ""
+        )
+        or None
     )
     if provider == "azure" and api_version is None:
         raise ValueError("Azure specimen parsing requires an LLM API version.")
@@ -99,8 +110,12 @@ def load_run_configuration(
         PIRO_DB_PASSWORD=password,
         db_driver="ODBC Driver 18 for SQL Server",
         database_echo=False,
-        LLM_BASE_URL=_required_variable(read_variable, "SPECIMEN_PARSER_LLM_URL"),
-        LLM_API_KEY=_optional_secret(read_variable, "SPECIMEN_PARSER_LLM_API_KEY"),
+        LLM_BASE_URL=_required_variable(
+            read_variable, "SPECIMEN_PARSER_LLM_URL"
+        ),
+        LLM_API_KEY=_optional_secret(
+            read_variable, "SPECIMEN_PARSER_LLM_API_KEY"
+        ),
         LLM_PROVIDER=provider,
         LLM_API_VERSION=api_version,
         llm_api_verify=verify,
@@ -109,7 +124,9 @@ def load_run_configuration(
                 read_variable, "SPECIMEN_PARSER_LLM_TIMEOUT_SECONDS", "180"
             )
         ),
-        LLM_MODEL=_required_variable(read_variable, "SPECIMEN_PARSER_LLM_MODEL"),
+        LLM_MODEL=_required_variable(
+            read_variable, "SPECIMEN_PARSER_LLM_MODEL"
+        ),
         llm_model_version=_optional_variable(
             read_variable, "SPECIMEN_PARSER_LLM_MODEL_VERSION", ""
         )
@@ -133,29 +150,43 @@ def load_run_configuration(
         raise ValueError("Specimen parser prompt version cannot be empty.")
     limits = RunLimits(
         max_attempts=int(
-            _optional_variable(read_variable, "SPECIMEN_PARSER_MAX_ATTEMPTS", "5000")
+            _optional_variable(
+                read_variable, "SPECIMEN_PARSER_MAX_ATTEMPTS", "5000"
+            )
         ),
         max_candidates=int(
-            _optional_variable(read_variable, "SPECIMEN_PARSER_MAX_CANDIDATES", "20000")
+            _optional_variable(
+                read_variable, "SPECIMEN_PARSER_MAX_CANDIDATES", "20000"
+            )
         ),
         cutoff=time.fromisoformat(
-            _optional_variable(read_variable, "SPECIMEN_PARSER_CUTOFF_EASTERN", "07:00")
+            _optional_variable(
+                read_variable, "SPECIMEN_PARSER_CUTOFF_EASTERN", "07:00"
+            )
         ),
         max_case_attempts=int(
-            _optional_variable(read_variable, "SPECIMEN_PARSER_MAX_CASE_ATTEMPTS", "3")
+            _optional_variable(
+                read_variable, "SPECIMEN_PARSER_MAX_CASE_ATTEMPTS", "3"
+            )
         ),
     )
     page_size = int(
-        _optional_variable(read_variable, "SPECIMEN_PARSER_DISCOVERY_PAGE_SIZE", "100")
+        _optional_variable(
+            read_variable, "SPECIMEN_PARSER_DISCOVERY_PAGE_SIZE", "100"
+        )
     )
     if not 1 <= page_size <= 1000:
         raise ValueError("Discovery page size must be between 1 and 1000.")
     overlap_minutes = int(
-        _optional_variable(read_variable, "SPECIMEN_PARSER_RECENT_OVERLAP_MINUTES", "5")
+        _optional_variable(
+            read_variable, "SPECIMEN_PARSER_RECENT_OVERLAP_MINUTES", "5"
+        )
     )
     if not 0 <= overlap_minutes <= 1440:
         raise ValueError("Recent overlap must be between 0 and 1440 minutes.")
-    return SpecimenRunConfiguration(settings, limits, page_size, overlap_minutes)
+    return SpecimenRunConfiguration(
+        settings, limits, page_size, overlap_minutes
+    )
 
 
 class SystemClock:
@@ -183,15 +214,19 @@ def run_specimen_parser(
         api_version=settings.llm_api_version,
     )
     processor = SpecimenDiagnosisProcessor(settings, repository, client)
-    stale = repository.reconcile_stale_claims(settings.claim_stale_after_minutes)
+    stale = repository.reconcile_stale_claims(
+        settings.claim_stale_after_minutes
+    )
     if stale:
         logger.warning(
             "Marked %s expired specimen parser claims as failed; "
             "manual intervention is required.",
             stale,
         )
-    source = SqlSpecimenCandidateSource(
-        engine, configuration.page_size, overlap_minutes=configuration.overlap_minutes
+    source = CandidateCaseGetter(
+        engine,
+        configuration.page_size,
+        overlap_minutes=configuration.overlap_minutes,
     )
     summary = run_specimen_processing(
         source,
