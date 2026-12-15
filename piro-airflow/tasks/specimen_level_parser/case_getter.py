@@ -1,10 +1,5 @@
 """Code used to retrieve cases for parsing and capture progress in the
-ApplicationConfiguration table in the database.
-
-"STATE", in the context of this file, refers to data persisted in the database
-representing the state of processed cases.  The database record in the
-ApplicationConfiguration table records progress, preventing reprocessing of
-cases."""
+ApplicationConfiguration table in the database."""
 
 import json
 from datetime import datetime, timedelta
@@ -58,7 +53,10 @@ _HISTORICAL_QUERY: TextClause = text("""
 
 
 class CandidateCaseGetter:
-    """Retrieve candidate cases and track progress in the PIRO database."""
+    """Retrieve candidate cases and track progress in the PIRO database.
+
+    This class implements the 'CandidateSource' protocol from the "runner"
+    module."""
 
     def __init__(
         self,
@@ -80,12 +78,25 @@ class CandidateCaseGetter:
         self._engine: Engine = engine
         self._page_size: int = page_size
         self._state_name: str = state_name
+        self._overlap_minutes: int = overlap_minutes
         self._raw_state: str
         self._state: dict
         self._pending: list[CandidateCase] = []
         self._pending_phase: str | None = None
         self._upper_time: datetime
         self._max_case_id: int
+
+        self._initialize_state()
+
+    def _initialize_state(self) -> None:
+        """Query for the current 'state' as captured in the database, or create
+        and set it up if missing.
+
+
+        "STATE", in the context of this file, refers to data persisted in the
+        database representing the progress of processed cases.  The database
+        record in the 'ApplicationConfiguration' table records progress,
+        preventing reprocessing of cases."""
 
         with self._engine.begin() as connection:
             limits: Row = connection.execute(
@@ -100,7 +111,7 @@ class CandidateCaseGetter:
                         FROM ApplicationConfiguration WITH (UPDLOCK, HOLDLOCK)
                         WHERE ConfigName = :name
                         """),  # noqa:E501
-                    {"name": state_name},
+                    {"name": self._state_name},
                 )
                 .mappings()
                 .all()
@@ -132,7 +143,7 @@ class CandidateCaseGetter:
                         OUTPUT INSERTED.ApplicationConfigurationId
                         VALUES (:name, :value, 1, GETDATE(), 'piro-airflow')
                     """),  # noqa:E501
-                    {"name": state_name, "value": self._raw_state},
+                    {"name": self._state_name, "value": self._raw_state},
                 ).scalar_one()
 
         if datetime.fromisoformat(self._state["recent"][0]) > self._upper_time:
@@ -147,7 +158,7 @@ class CandidateCaseGetter:
             state = self._state.copy()
             overlap_start = datetime.fromisoformat(
                 state["recent"][0]
-            ) - timedelta(minutes=overlap_minutes)
+            ) - timedelta(minutes=self._overlap_minutes)
             state["recent"] = [overlap_start.isoformat(), 0, 0]
             state["recent_sweep_open"] = True
             self._save_state(state)
@@ -240,8 +251,18 @@ class CandidateCaseGetter:
         self._raw_state = new_value
 
     def get_next_candidate_case(self, phase: str) -> CandidateCase | None:
+        """Return the next case to be processed.
+
+        Note that later checks may prevent the case from being processed; hence
+        we refer to these as "Candidate" cases.
+
+        This method's functionality is dependent on the current 'phase', with
+        "recent" and "historical" handled differently.
+        """
+
         if phase not in ("recent", "historical"):
             raise ValueError(f"Unknown specimen discovery phase {phase!r}.")
+
         if self._pending:
             if phase != self._pending_phase:
                 raise RuntimeError(
@@ -317,6 +338,11 @@ class CandidateCaseGetter:
         return None
 
     def acknowledge(self, phase: str, candidate: CandidateCase) -> None:
+        """Remove a candidate case from the pending list, and update
+        "state" as needed.
+
+        This method serves as a final check before marking a case done."""
+
         if (
             phase != self._pending_phase
             or not self._pending
@@ -325,6 +351,7 @@ class CandidateCaseGetter:
             raise RuntimeError(
                 "Cannot acknowledge an unexpected specimen candidate."
             )
+
         state = self._state.copy()
         state[phase] = json.loads(candidate.cursor)[phase]
         self._save_state(state)
