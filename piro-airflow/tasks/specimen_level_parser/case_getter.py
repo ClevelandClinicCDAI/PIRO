@@ -12,12 +12,12 @@ from tasks.specimen_level_parser.specimen_parser_runner import CandidateCase
 
 STATE_RECORD_NAME: str = "PIRO_SPECIMEN_PARSER_STATE"
 
-#
+
 """
 Query for PIRO cases.
 
 Selects cases with a case record, Final case comment, or specimen that:
-    - changed more recently than the 'upper_bound' argument
+    - changed more recently than the 'changed_at' argument
     - OR have the same 'changed_at' value but a higher 'source_kind'
     - OR have the same 'change_at' and 'source_kind' but a higher 'source_id'.
 
@@ -153,7 +153,7 @@ class CandidateCaseGetter:
                         0,
                     ],
                     "recent_sweep_open": True,
-                    "historical": 0,
+                    "historical_cursor": 0,
                 }
                 self._raw_state = self._encode_state(self._state)
                 self._config_record_id = connection.execute(
@@ -208,7 +208,7 @@ class CandidateCaseGetter:
         try:
             state = json.loads(raw_state)
             recent = state["recent"]
-            historical = state["historical"]
+            historical = state["historical_cursor"]
             if (
                 type(state["version"]) is not int
                 or state["version"] != 1
@@ -339,7 +339,9 @@ class CandidateCaseGetter:
                         _HISTORICAL_QUERY,
                         {
                             "page_size": self._page_size,
-                            "historical_cursor": self._state["historical"],
+                            "historical_cursor": self._state[
+                                "historical_cursor"
+                            ],
                             "max_case_id": self._max_case_id,
                         },
                     )
@@ -348,7 +350,8 @@ class CandidateCaseGetter:
                 )
                 self._pending = [
                     CandidateCase(
-                        case_id, self._encode_state({"historical": case_id})
+                        case_id,
+                        self._encode_state({"historical_cursor": case_id}),
                     )
                     for case_id in rows
                 ]
@@ -379,10 +382,11 @@ class CandidateCaseGetter:
                 ]
             state["recent_sweep_open"] = False
         else:
-            state["historical"] = 0
+            state["historical_cursor"] = 0
 
         if state != self._state:
             self._save_state(state)
+
         return None
 
     def acknowledge(self, phase: str, candidate: CandidateCase) -> None:
