@@ -363,7 +363,7 @@ def test_real_processor_failures_are_retried_and_persisted(
         def __init__(self):
             self.pending = CandidateCase(case_id, "cursor")
 
-        def next_candidate(self, phase):
+        def get_next_candidate_case(self, phase):
             return self.pending if phase == "recent" else None
 
         def acknowledge(self, phase, candidate):
@@ -566,7 +566,7 @@ def test_changed_input_after_failure_creates_new_attempt(
 
 def test_discovery_recovers_unacknowledged_recent_change(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
+    CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(
@@ -575,11 +575,11 @@ def test_discovery_recovers_unacknowledged_recent_change(sql_engine, case_id):
             ),
             {"case_id": case_id},
         )
-    source = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
+    source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("recent")
     assert first.case_id == case_id
 
-    restarted = CandidateCaseRetriever(
+    restarted = CandidateCaseGetter(
         sql_engine, page_size=1, state_name=name
     )
     assert restarted.get_next_candidate_case("recent") == first
@@ -591,28 +591,99 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
     sql_engine, case_id
 ):
     name = "test-" + uuid4().hex
-    source = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
-    processed = []
+    source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
+    with sql_engine.connect() as connection:
+        expected = connection.execute(
+            text("SELECT CaseId FROM [Case] WHERE CaseId > 0 ORDER BY CaseId DESC")
+        ).scalars().all()
+    assert case_id in expected
+
+    first = source.get_next_candidate_case("historical")
+    assert first.case_id == expected[0]
+    assert source.get_next_candidate_case("historical") == first
+    source.acknowledge("historical", first)
+    with sql_engine.connect() as connection:
+        stored = connection.execute(
+            text("SELECT ConfigValue FROM ApplicationConfiguration WHERE ConfigName=:name"),
+            {"name": name},
+        ).scalar_one()
+    state = json.loads(stored)
+    assert state["version"] == 1
+    assert state["historical"] == first.case_id
+    restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
+    processed = [first.case_id]
     while True:
-        candidate = source.get_next_candidate_case("historical")
+        candidate = restarted.get_next_candidate_case("historical")
         if candidate is None:
             break
         processed.append(candidate.case_id)
-        source.acknowledge("historical", candidate)
-        if candidate.case_id == case_id:
-            break
-    assert case_id in processed
-    restarted = CandidateCaseRetriever(
-        sql_engine, page_size=1, state_name=name
-    )
-    following = restarted.get_next_candidate_case("historical")
-    assert following is None or following.case_id > case_id
+        restarted.acknowledge("historical", candidate)
+    assert processed == expected
+
+    next_sweep = CandidateCaseGetter(sql_engine, page_size=2, state_name=name)
+    assert next_sweep.get_next_candidate_case("historical").case_id == expected[0]
+
+
+def test_new_higher_case_does_not_restart_partial_historical_sweep(sql_engine, case_id):
+    name = "test-" + uuid4().hex
+    source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
+    first = source.get_next_candidate_case("historical")
+    assert first.case_id == case_id
+    source.acknowledge("historical", first)
+    new_case_id = 2147483647
+    with sql_engine.begin() as connection:
+        connection.execute(
+            text("""
+                INSERT INTO [Case] VALUES (:case_id, 1, NULL, 7, GETDATE(), NULL)
+            """),
+            {"case_id": new_case_id},
+        )
+    try:
+        restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
+        seen = []
+        while True:
+            candidate = restarted.get_next_candidate_case("historical")
+            if candidate is None:
+                break
+            seen.append(candidate.case_id)
+            restarted.acknowledge("historical", candidate)
+        assert all(candidate_id < first.case_id for candidate_id in seen)
+        next_sweep = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
+        assert next_sweep.get_next_candidate_case("historical").case_id == new_case_id
+    finally:
+        with sql_engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM [Case] WHERE CaseId = :case_id"),
+                {"case_id": new_case_id},
+            )
+
+
+def test_unrecognized_discovery_state_version_is_rejected(sql_engine, case_id):
+    name = "test-" + uuid4().hex
+    with sql_engine.begin() as connection:
+        now = connection.execute(text("SELECT GETDATE()")).scalar_one()
+        state = {
+            "version": 2,
+            "recent": [now.isoformat(), 0, 0],
+            "recent_sweep_open": True,
+            "historical": case_id,
+        }
+        connection.execute(
+            text("""
+                INSERT INTO ApplicationConfiguration
+                    (ConfigName, ConfigValue, IsActive, CreateDate, CreateBy)
+                VALUES (:name, :value, 1, GETDATE(), 'test')
+            """),
+            {"name": name, "value": json.dumps(state)},
+        )
+    with pytest.raises(RuntimeError, match="Invalid specimen discovery state"):
+        CandidateCaseGetter(sql_engine, state_name=name)
 
 
 def test_concurrent_discovery_state_changes_are_detected(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    first = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
-    second = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
+    first = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
+    second = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     candidate = first.get_next_candidate_case("historical")
     assert candidate == second.get_next_candidate_case("historical")
     first.acknowledge("historical", candidate)
@@ -633,7 +704,7 @@ def test_duplicate_discovery_state_is_rejected(sql_engine):
             {"name": name},
         )
     with pytest.raises(RuntimeError, match="Duplicate"):
-        CandidateCaseRetriever(sql_engine, state_name=name)
+        CandidateCaseGetter(sql_engine, state_name=name)
 
 
 def test_concurrent_discovery_initialization_creates_one_state(sql_engine):
@@ -642,7 +713,7 @@ def test_concurrent_discovery_initialization_creates_one_state(sql_engine):
 
     def initialize(_):
         barrier.wait()
-        return CandidateCaseRetriever(sql_engine, state_name=name)
+        return CandidateCaseGetter(sql_engine, state_name=name)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         sources = list(executor.map(initialize, (1, 2)))
@@ -660,7 +731,7 @@ def test_concurrent_discovery_initialization_creates_one_state(sql_engine):
 
 def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
+    CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(
@@ -672,7 +743,7 @@ def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
             """),
             {"case_id": case_id},
         )
-    source = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
+    source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     seen = []
     while True:
         candidate = source.get_next_candidate_case("recent")
@@ -687,7 +758,7 @@ def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
 
 def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    initial = CandidateCaseRetriever(sql_engine, state_name=name)
+    initial = CandidateCaseGetter(sql_engine, state_name=name)
     assert initial.get_next_candidate_case("recent") is None
     with sql_engine.begin() as connection:
         connection.execute(
@@ -698,7 +769,7 @@ def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
             """),
             {"case_id": case_id},
         )
-    next_run = CandidateCaseRetriever(sql_engine, state_name=name)
+    next_run = CandidateCaseGetter(sql_engine, state_name=name)
     seen = []
     while True:
         candidate = next_run.get_next_candidate_case("recent")
@@ -711,7 +782,7 @@ def test_completed_recent_scan_overlaps_late_changes(sql_engine, case_id):
 
 def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
     name = "test-" + uuid4().hex
-    CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
+    CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(
@@ -723,10 +794,10 @@ def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
             """),
             {"case_id": case_id},
         )
-    source = CandidateCaseRetriever(sql_engine, page_size=1, state_name=name)
+    source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("recent")
     source.acknowledge("recent", first)
-    restarted = CandidateCaseRetriever(
+    restarted = CandidateCaseGetter(
         sql_engine, page_size=1, state_name=name
     )
     second = restarted.get_next_candidate_case("recent")
@@ -737,7 +808,7 @@ def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
 def test_service_prioritizes_changed_case_and_persists_result(
     sql_engine, case_id, monkeypatch
 ):
-    CandidateCaseRetriever(sql_engine)
+    CandidateCaseGetter(sql_engine)
     with sql_engine.begin() as connection:
         connection.exec_driver_sql("WAITFOR DELAY '00:00:00.020'")
         connection.execute(

@@ -19,7 +19,7 @@ class FakeSource:
         }
         self.acknowledged = []
 
-    def next_candidate(self, phase):
+    def get_next_candidate_case(self, phase):
         return self.pending[phase][0] if self.pending[phase] else None
 
     def acknowledge(self, phase, candidate):

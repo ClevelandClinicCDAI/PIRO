@@ -55,13 +55,14 @@ _RECENT_QUERY: TextClause = text("""
     ORDER BY events.ChangedAt, events.SourceKind, events.SourceId
 """)
 
-# query for historical cases by case ID range
+# Query historical cases from the highest ID down.
 _HISTORICAL_QUERY: TextClause = text("""
     SELECT TOP (:page_size) CaseId
       FROM [Case]
-     WHERE CaseId > :highest_historical_case_id_processed
+     WHERE CaseId > 0
        AND CaseId <= :max_case_id
-     ORDER BY CaseId
+       AND (:historical_cursor = 0 OR CaseId < :historical_cursor)
+     ORDER BY CaseId DESC
 """)
 
 
@@ -338,9 +339,7 @@ class CandidateCaseGetter:
                         _HISTORICAL_QUERY,
                         {
                             "page_size": self._page_size,
-                            "highest_historical_case_id_processed": self._state[  # noqa: E501
-                                "historical"
-                            ],
+                            "historical_cursor": self._state["historical"],
                             "max_case_id": self._max_case_id,
                         },
                     )

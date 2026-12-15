@@ -36,14 +36,15 @@ have a separate limit. A separate candidate limit bounds discovery work
 even when cases are already current or ineligible.
 
 The first run initializes a cursor at the current database time; the historical
-scan covers existing cases, including those without an accession date. Cursor
+scan covers existing cases in descending `CaseId` order, including those
+without an accession date. Higher case IDs are considered first; this does not
+guarantee chronological order. Cursor
 state is stored in the `PIRO_SPECIMEN_PARSER_STATE` entry in
 `ApplicationConfiguration`. Do not edit or remove that entry while a run is
 active. Stop the DAG before resetting it; resetting restarts the historical
 scan and establishes a new recent baseline. The parser's work keys prevent
 reprocessing unchanged successful inputs. Duplicate or inactive state entries
 are errors, not an instruction to choose one arbitrarily.
-
 The parser considers signed-out/addendum cases with active specimens and
 nonempty FINAL diagnosis text; it excludes the performing-lab footer. A
 changed source or parser configuration can generate a new result. The
