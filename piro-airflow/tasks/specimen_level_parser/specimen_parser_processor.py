@@ -19,8 +19,8 @@ class TargetedSpecimenCaseProcessor:
         processor: SpecimenDiagnosisProcessor,
         repository: AirflowSpecimenProcessingRepository,
     ) -> None:
-        self._processor = processor
-        self._repository = repository
+        self._processor: SpecimenDiagnosisProcessor = processor
+        self._repository: AirflowSpecimenProcessingRepository = repository
 
     def retry(self, case_id: int) -> CaseOutcome:
         with self._repository.retry_last_claim(case_id):
@@ -30,15 +30,21 @@ class TargetedSpecimenCaseProcessor:
         try:
             summary = self._processor.process_case(case_id)
         except CaseNotFoundError:
-            logger.info("Specimen source for case %s is no longer available.", case_id)
+            logger.info(
+                "Specimen source for case %s is no longer available.", case_id
+            )
             return CaseOutcome(claimed=False)
 
         if summary.cases_claimed not in (0, 1):
-            raise RuntimeError("The parser claimed an unexpected number of cases.")
+            raise RuntimeError(
+                "The parser claimed an unexpected number of cases."
+            )
         if summary.cases_failed not in (0, 1):
             raise RuntimeError("The parser returned an invalid failure count.")
         if summary.cases_failed:
-            logger.warning("Specimen parsing attempt failed for case %s.", case_id)
+            logger.warning(
+                "Specimen parsing attempt failed for case %s.", case_id
+            )
         return CaseOutcome(
             claimed=summary.cases_claimed == 1,
             failed=summary.cases_failed == 1,
