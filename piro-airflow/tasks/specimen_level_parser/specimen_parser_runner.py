@@ -58,8 +58,8 @@ class RunSummary:
 
 
 class CandidateSource(Protocol):
-    def next_candidate(self, phase: str) -> CandidateCase | None:
-        """Return the next candidate without committing its cursor."""
+    def get_next_candidate_case(self, phase: str) -> CandidateCase | None:
+        """Retrieve a candidate case."""
 
     def acknowledge(self, phase: str, candidate: CandidateCase) -> None:
         """Persist the cursor after the candidate was safely handled."""
@@ -112,7 +112,7 @@ def run_specimen_processing(
                 summary.stop_reason = "candidate_limit"
                 return summary
 
-            candidate = source.next_candidate(phase)
+            candidate = source.get_next_candidate_case(phase)
             if candidate is None:
                 if phase == "recent":
                     summary.recent_exhausted = True

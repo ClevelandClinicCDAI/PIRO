@@ -9,15 +9,16 @@ cases."""
 import json
 from datetime import datetime, timedelta
 
-from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy import text, TextClause
+from sqlalchemy.engine import Engine, Row
+from typing import Sequence
 
 from tasks.specimen_level_parser.specimen_parser_runner import CandidateCase
 
-STATE_RECORD_NAME = "PIRO_SPECIMEN_PARSER_STATE"
+STATE_RECORD_NAME: str = "PIRO_SPECIMEN_PARSER_STATE"
 
 # query for the newest cases in PIRO
-_RECENT_QUERY = text("""
+_RECENT_QUERY: TextClause = text("""
     SELECT TOP (:page_size) events.ChangedAt, events.SourceKind,
            events.SourceId, events.CaseId
     FROM (
@@ -48,7 +49,7 @@ _RECENT_QUERY = text("""
 """)
 
 # query for historical cases by case ID range
-_HISTORICAL_QUERY = text("""
+_HISTORICAL_QUERY: TextClause = text("""
     SELECT TOP (:page_size) CaseId
       FROM [Case]
      WHERE CaseId > :last_case_id AND CaseId <= :upper_case_id
@@ -57,7 +58,7 @@ _HISTORICAL_QUERY = text("""
 
 
 class CandidateCaseGetter:
-    """Track recent changes and cyclic historical scans in PIRO."""
+    """Retrieve candidate cases and track progress in the PIRO database."""
 
     def __init__(
         self,
@@ -66,6 +67,7 @@ class CandidateCaseGetter:
         state_name: str = STATE_RECORD_NAME,
         overlap_minutes: int = 5,
     ) -> None:
+
         if not 1 <= page_size <= 1000:
             raise ValueError("Discovery page size must be between 1 and 1000.")
         if not state_name or len(state_name) > 100:
@@ -74,42 +76,47 @@ class CandidateCaseGetter:
             )
         if overlap_minutes < 0:
             raise ValueError("Discovery overlap cannot be negative.")
-        self._engine = engine
-        self._page_size = page_size
-        self._state_name = state_name
+
+        self._engine: Engine = engine
+        self._page_size: int = page_size
+        self._state_name: str = state_name
+        self._raw_state: str
+        self._state: dict
         self._pending: list[CandidateCase] = []
         self._pending_phase: str | None = None
+        self._upper_time: datetime
+        self._max_case_id: int
 
         with self._engine.begin() as connection:
-            limits = connection.execute(
+            limits: Row = connection.execute(
                 text("SELECT GETDATE(), COALESCE(MAX(CaseId), 0) FROM [Case]")
             ).one()
-            self._upper_time: datetime = limits[0]
-            self._upper_case_id: int = limits[1]
-            rows = (
+            self._upper_time = limits[0]
+            self._max_case_id = limits[1]
+            config_record: Sequence = (
                 connection.execute(
                     text("""
-                    SELECT ApplicationConfigurationId, ConfigValue, IsActive
-                      FROM ApplicationConfiguration WITH (UPDLOCK, HOLDLOCK)
-                     WHERE ConfigName = :name
-                """),
+                        SELECT ApplicationConfigurationId, ConfigValue, IsActive
+                        FROM ApplicationConfiguration WITH (UPDLOCK, HOLDLOCK)
+                        WHERE ConfigName = :name
+                        """),  # noqa:E501
                     {"name": state_name},
                 )
                 .mappings()
                 .all()
             )
-            if len(rows) > 1:
-                raise RuntimeError(
-                    "Duplicate specimen discovery state entries."
-                )
-            if rows:
-                if not rows[0]["IsActive"]:
-                    raise RuntimeError(
-                        "The specimen discovery state is inactive."
-                    )
-                self._state_id = rows[0]["ApplicationConfigurationId"]
-                self._raw_state = rows[0]["ConfigValue"]
-                self._state = self._decode_state(self._raw_state)
+            if len(config_record) > 1:
+                raise RuntimeError("Duplicate configuration rows found.")
+
+            if config_record:
+                if not config_record[0]["IsActive"]:
+                    raise RuntimeError("The Configuration row is inactive.")
+
+                self._config_record_id: int = config_record[0][
+                    "ApplicationConfigurationId"
+                ]
+                self._raw_state = config_record[0]["ConfigValue"]
+                self._state = self._decode_state(raw_state=self._raw_state)
             else:
                 self._state = {
                     "version": 1,
@@ -118,7 +125,7 @@ class CandidateCaseGetter:
                     "historical": 0,
                 }
                 self._raw_state = self._encode_state(self._state)
-                self._state_id = connection.execute(
+                self._config_record_id = connection.execute(
                     text("""
                         INSERT INTO ApplicationConfiguration
                             (ConfigName, ConfigValue, IsActive, CreateDate, CreateBy)
@@ -130,6 +137,12 @@ class CandidateCaseGetter:
 
         if datetime.fromisoformat(self._state["recent"][0]) > self._upper_time:
             raise RuntimeError("Specimen discovery clock moved backwards.")
+
+        """The 'recent_sweep_open' flag in the configuration indicates whether
+        or not new case records (as opposed to historical) are being processed.
+        When new case records are being processed, this is True. After new
+        cases have been processed, the flag is set to False and processing
+        of historical records begins."""
         if not self._state["recent_sweep_open"]:
             state = self._state.copy()
             overlap_start = datetime.fromisoformat(
@@ -151,11 +164,11 @@ class CandidateCaseGetter:
         return json.dumps(state, separators=(",", ":"), sort_keys=True)
 
     @staticmethod
-    def _decode_state(raw: str) -> dict:
+    def _decode_state(raw_state: str) -> dict:
         """Parse JSON state values into a dict, and validate the values."""
 
         try:
-            state = json.loads(raw)
+            state = json.loads(raw_state)
             recent = state["recent"]
             historical = state["historical"]
             if (
@@ -202,7 +215,8 @@ class CandidateCaseGetter:
             )
             if (
                 len(rows) != 1
-                or rows[0]["ApplicationConfigurationId"] != self._state_id
+                or rows[0]["ApplicationConfigurationId"]
+                != self._config_record_id
                 or not rows[0]["IsActive"]
                 or rows[0]["ConfigValue"] != self._raw_state
             ):
@@ -216,7 +230,7 @@ class CandidateCaseGetter:
                            UpdateBy = 'piro-airflow'
                      WHERE ApplicationConfigurationId = :id
                 """),
-                {"value": new_value, "id": self._state_id},
+                {"value": new_value, "id": self._config_record_id},
             )
             if result.rowcount != 1:
                 raise RuntimeError(
@@ -274,7 +288,7 @@ class CandidateCaseGetter:
                         {
                             "page_size": self._page_size,
                             "last_case_id": self._state["historical"],
-                            "upper_case_id": self._upper_case_id,
+                            "upper_case_id": self._max_case_id,
                         },
                     )
                     .scalars()

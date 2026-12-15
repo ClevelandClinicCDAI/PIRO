@@ -102,29 +102,31 @@ def load_run_configuration(
     else:
         raise ValueError("Specimen parser LLM verification cannot be empty.")
 
+    # Note: arguments below may differ slightly from the Settings object's
+    # attributes.  But Pydantic accepts these arguments without error.
     settings = Settings(
-        _env_file=None,
-        PIRO_DB_SERVER=database_server,
-        PIRO_DB_NAME=database_name,
-        PIRO_DB_USER=username,
-        PIRO_DB_PASSWORD=password,
+        _env_file=None,  # pyright: ignore[reportCallIssue]
+        PIRO_DB_SERVER=database_server,  # pyright: ignore[reportCallIssue]
+        PIRO_DB_NAME=database_name,  # pyright: ignore[reportCallIssue]
+        PIRO_DB_USER=username,  # pyright: ignore[reportCallIssue]
+        PIRO_DB_PASSWORD=password,  # pyright: ignore[reportCallIssue]
         db_driver="ODBC Driver 18 for SQL Server",
         database_echo=False,
-        LLM_BASE_URL=_required_variable(
+        LLM_BASE_URL=_required_variable(  # pyright: ignore[reportCallIssue]
             read_variable, "SPECIMEN_PARSER_LLM_URL"
         ),
-        LLM_API_KEY=_optional_secret(
+        LLM_API_KEY=_optional_secret(  # pyright: ignore[reportCallIssue]
             read_variable, "SPECIMEN_PARSER_LLM_API_KEY"
         ),
-        LLM_PROVIDER=provider,
-        LLM_API_VERSION=api_version,
+        LLM_PROVIDER=provider,  # pyright: ignore[reportCallIssue]
+        LLM_API_VERSION=api_version,  # pyright: ignore[reportCallIssue]
         llm_api_verify=verify,
         llm_request_timeout_seconds=int(
             _optional_variable(
                 read_variable, "SPECIMEN_PARSER_LLM_TIMEOUT_SECONDS", "180"
             )
         ),
-        LLM_MODEL=_required_variable(
+        LLM_MODEL=_required_variable(  # pyright: ignore[reportCallIssue]
             read_variable, "SPECIMEN_PARSER_LLM_MODEL"
         ),
         llm_model_version=_optional_variable(
@@ -223,19 +225,19 @@ def run_specimen_parser(
             "manual intervention is required.",
             stale,
         )
-    source = CandidateCaseGetter(
+    candidate_case_source = CandidateCaseGetter(
         engine,
         configuration.page_size,
         overlap_minutes=configuration.overlap_minutes,
     )
     summary = run_specimen_processing(
-        source,
+        candidate_case_source,
         TargetedSpecimenCaseProcessor(processor, repository),
         SystemClock(),
         configuration.limits,
     )
     logger.info(
-        "Specimen run: candidates=%s attempts=%s failed_attempts=%s failures=%s "
+        "Specimen run: candidates=%s attempts=%s failed_attempts=%s failures=%s "  # noqa:E501
         "recent_exhausted=%s historical_exhausted=%s stop_reason=%s "
         "elapsed_seconds=%.1f recent_cursor_lag_seconds=%.1f",
         summary.candidates,
@@ -246,7 +248,7 @@ def run_specimen_parser(
         summary.historical_exhausted,
         summary.stop_reason,
         time_module.monotonic() - started,
-        source.recent_cursor_lag_seconds,
+        candidate_case_source.recent_cursor_lag_seconds,
     )
     if not summary.recent_exhausted:
         logger.warning(
