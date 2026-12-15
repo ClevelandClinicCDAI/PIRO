@@ -12,7 +12,19 @@ from tasks.specimen_level_parser.specimen_parser_runner import CandidateCase
 
 STATE_RECORD_NAME: str = "PIRO_SPECIMEN_PARSER_STATE"
 
-# query for the newest cases in PIRO
+#
+"""
+Query for PIRO cases.
+
+Selects cases with a case record, Final case comment, or specimen that:
+    - changed more recently than the 'upper_bound' argument
+    - OR have the same 'changed_at' value but a higher 'source_kind'
+    - OR have the same 'change_at' and 'source_kind' but a higher 'source_id'.
+
+    Source Kind 1: Case
+    Source Kind 2: CaseComment
+    Source Kind 3: Specimen
+"""
 _RECENT_QUERY: TextClause = text("""
     SELECT TOP (:page_size) events.ChangedAt, events.SourceKind,
            events.SourceId, events.CaseId
@@ -47,7 +59,8 @@ _RECENT_QUERY: TextClause = text("""
 _HISTORICAL_QUERY: TextClause = text("""
     SELECT TOP (:page_size) CaseId
       FROM [Case]
-     WHERE CaseId > :last_case_id AND CaseId <= :upper_case_id
+     WHERE CaseId > :highest_historical_case_id_processed
+       AND CaseId <= :max_case_id
      ORDER BY CaseId
 """)
 
@@ -83,7 +96,7 @@ class CandidateCaseGetter:
         self._state: dict
         self._pending: list[CandidateCase] = []
         self._pending_phase: str | None = None
-        self._upper_time: datetime
+        self._processing_start_time: datetime
         self._max_case_id: int
 
         self._initialize_state()
@@ -102,7 +115,7 @@ class CandidateCaseGetter:
             limits: Row = connection.execute(
                 text("SELECT GETDATE(), COALESCE(MAX(CaseId), 0) FROM [Case]")
             ).one()
-            self._upper_time = limits[0]
+            self._processing_start_time = limits[0]
             self._max_case_id = limits[1]
             config_record: Sequence = (
                 connection.execute(
@@ -120,6 +133,7 @@ class CandidateCaseGetter:
                 raise RuntimeError("Duplicate configuration rows found.")
 
             if config_record:
+                # use the existing config record
                 if not config_record[0]["IsActive"]:
                     raise RuntimeError("The Configuration row is inactive.")
 
@@ -129,9 +143,14 @@ class CandidateCaseGetter:
                 self._raw_state = config_record[0]["ConfigValue"]
                 self._state = self._decode_state(raw_state=self._raw_state)
             else:
+                # create a new config record
                 self._state = {
                     "version": 1,
-                    "recent": [self._upper_time.isoformat(), 0, 0],
+                    "recent": [  # changed_at, source_kind, source_id
+                        self._processing_start_time.isoformat(),
+                        0,
+                        0,
+                    ],
                     "recent_sweep_open": True,
                     "historical": 0,
                 }
@@ -146,14 +165,17 @@ class CandidateCaseGetter:
                     {"name": self._state_name, "value": self._raw_state},
                 ).scalar_one()
 
-        if datetime.fromisoformat(self._state["recent"][0]) > self._upper_time:
+        if (
+            datetime.fromisoformat(self._state["recent"][0])
+            > self._processing_start_time
+        ):
             raise RuntimeError("Specimen discovery clock moved backwards.")
 
         """The 'recent_sweep_open' flag in the configuration indicates whether
-        or not new case records (as opposed to historical) are being processed.
-        When new case records are being processed, this is True. After new
-        cases have been processed, the flag is set to False and processing
-        of historical records begins."""
+        or not new ("recent") case records (as opposed to historical) are being
+        processed. When new case records are being processed, this is True.
+        After new cases have been processed, the flag is set to False and
+        processing of historical records begins."""
         if not self._state["recent_sweep_open"]:
             state = self._state.copy()
             overlap_start = datetime.fromisoformat(
@@ -165,8 +187,12 @@ class CandidateCaseGetter:
 
     @property
     def recent_cursor_lag_seconds(self) -> float:
-        cursor_time = datetime.fromisoformat(self._state["recent"][0])
-        return max(0.0, (self._upper_time - cursor_time).total_seconds())
+        cursor_time: datetime = datetime.fromisoformat(
+            self._state["recent"][0]
+        )
+        return max(
+            0.0, (self._processing_start_time - cursor_time).total_seconds()
+        )
 
     @staticmethod
     def _encode_state(state: dict) -> str:
@@ -207,12 +233,12 @@ class CandidateCaseGetter:
             raise RuntimeError("Invalid specimen discovery state.") from exc
 
     def _save_state(self, state: dict) -> None:
-        """Save state values to the database, in the ApplicationConfiguration
+        """Save state values to the database, in the 'ApplicationConfiguration'
         table."""
 
-        new_value = self._encode_state(state)
+        new_value: str = self._encode_state(state)
         with self._engine.begin() as connection:
-            rows = (
+            config_record = (
                 connection.execute(
                     text("""
                     SELECT ApplicationConfigurationId, ConfigValue, IsActive
@@ -225,15 +251,16 @@ class CandidateCaseGetter:
                 .all()
             )
             if (
-                len(rows) != 1
-                or rows[0]["ApplicationConfigurationId"]
+                len(config_record) != 1
+                or config_record[0]["ApplicationConfigurationId"]
                 != self._config_record_id
-                or not rows[0]["IsActive"]
-                or rows[0]["ConfigValue"] != self._raw_state
+                or not config_record[0]["IsActive"]
+                or config_record[0]["ConfigValue"] != self._raw_state
             ):
                 raise RuntimeError(
                     "Specimen discovery state changed concurrently."
                 )
+
             result = connection.execute(
                 text("""
                     UPDATE ApplicationConfiguration
@@ -263,6 +290,7 @@ class CandidateCaseGetter:
         if phase not in ("recent", "historical"):
             raise ValueError(f"Unknown specimen discovery phase {phase!r}.")
 
+        # if the pending list is filled, return the first candidate
         if self._pending:
             if phase != self._pending_phase:
                 raise RuntimeError(
@@ -270,7 +298,9 @@ class CandidateCaseGetter:
                 )
             return self._pending[0]
 
+        # query to fill the pending list...
         with self._engine.connect() as connection:
+
             if phase == "recent":
                 changed_at, source_kind, source_id = self._state["recent"]
                 rows = (
@@ -278,7 +308,7 @@ class CandidateCaseGetter:
                         _RECENT_QUERY,
                         {
                             "page_size": self._page_size,
-                            "upper_bound": self._upper_time,
+                            "upper_bound": self._processing_start_time,
                             "changed_at": datetime.fromisoformat(changed_at),
                             "source_kind": source_kind,
                             "source_id": source_id,
@@ -308,8 +338,10 @@ class CandidateCaseGetter:
                         _HISTORICAL_QUERY,
                         {
                             "page_size": self._page_size,
-                            "last_case_id": self._state["historical"],
-                            "upper_case_id": self._max_case_id,
+                            "highest_historical_case_id_processed": self._state[  # noqa: E501
+                                "historical"
+                            ],
+                            "max_case_id": self._max_case_id,
                         },
                     )
                     .scalars()
@@ -322,17 +354,34 @@ class CandidateCaseGetter:
                     for case_id in rows
                 ]
 
+        # ...and return the first pending case
         if self._pending:
             self._pending_phase = phase
             return self._pending[0]
 
-        state = self._state.copy()
+        """If no cases were found to add to the pending list, update the state
+        as needed.
+
+        If we ran out of cases during the 'recent' phase, mark it closed so
+        that 'historical' processing can begin.
+
+        If we ran out of 'historical' cases to process, reset the database
+        counter for historical cases to 0."""
+        state: dict = self._state.copy()
         if phase == "recent":
-            if datetime.fromisoformat(state["recent"][0]) < self._upper_time:
-                state["recent"] = [self._upper_time.isoformat(), 0, 0]
+            if (
+                datetime.fromisoformat(state["recent"][0])
+                < self._processing_start_time
+            ):
+                state["recent"] = [
+                    self._processing_start_time.isoformat(),
+                    0,
+                    0,
+                ]
             state["recent_sweep_open"] = False
         else:
             state["historical"] = 0
+
         if state != self._state:
             self._save_state(state)
         return None
