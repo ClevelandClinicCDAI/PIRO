@@ -11,15 +11,19 @@ from piro_specimen_parser.repository.errors import (  # noqa: E402
     CaseNotFoundError,
 )
 
-from tasks.specimen_level_parser.specimen_parser_processor import (  # noqa: E402
+from tasks.specimen_level_parser.processor import (  # noqa: E402
     TargetedSpecimenCaseProcessor,
 )
-from tasks.specimen_level_parser.specimen_parser_runner import CaseOutcome  # noqa: E402
+from tasks.specimen_level_parser.specimen_parser_runner import (  # noqa: E402
+    CaseOutcome,
+)
 
 
 def test_processed_case_reports_attempt_and_failure():
     parser = Mock()
-    parser.process_case.return_value = BatchSummary(cases_claimed=1, cases_failed=1)
+    parser.process_case.return_value = BatchSummary(
+        cases_claimed=1, cases_failed=1
+    )
     result = TargetedSpecimenCaseProcessor(parser, Mock()).process(42)
     assert result == CaseOutcome(claimed=True, failed=True)
     parser.process_case.assert_called_once_with(42)
@@ -28,7 +32,9 @@ def test_processed_case_reports_attempt_and_failure():
 def test_unavailable_source_is_skipped():
     parser = Mock()
     parser.process_case.side_effect = CaseNotFoundError("unavailable")
-    assert TargetedSpecimenCaseProcessor(parser, Mock()).process(42) == CaseOutcome(False)
+    assert TargetedSpecimenCaseProcessor(parser, Mock()).process(
+        42
+    ) == CaseOutcome(False)
 
 
 def test_busy_case_is_not_silently_discarded():

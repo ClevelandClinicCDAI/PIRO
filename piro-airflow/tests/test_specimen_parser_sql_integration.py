@@ -34,7 +34,7 @@ from tasks.specimen_level_parser.specimen_parser_repository import (  # noqa: E4
 from tasks.specimen_level_parser.case_getter import (  # noqa: E402
     CandidateCaseGetter,
 )
-from tasks.specimen_level_parser.specimen_parser_processor import (  # noqa: E402
+from tasks.specimen_level_parser.processor import (  # noqa: E402
     TargetedSpecimenCaseProcessor,
 )
 from tasks.specimen_level_parser.specimen_parser_runner import (  # noqa: E402
@@ -579,9 +579,7 @@ def test_discovery_recovers_unacknowledged_recent_change(sql_engine, case_id):
     first = source.get_next_candidate_case("recent")
     assert first.case_id == case_id
 
-    restarted = CandidateCaseGetter(
-        sql_engine, page_size=1, state_name=name
-    )
+    restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     assert restarted.get_next_candidate_case("recent") == first
     restarted.acknowledge("recent", first)
     assert restarted.get_next_candidate_case("recent") is None
@@ -593,9 +591,15 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
     name = "test-" + uuid4().hex
     source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     with sql_engine.connect() as connection:
-        expected = connection.execute(
-            text("SELECT CaseId FROM [Case] WHERE CaseId > 0 ORDER BY CaseId DESC")
-        ).scalars().all()
+        expected = (
+            connection.execute(
+                text(
+                    "SELECT CaseId FROM [Case] WHERE CaseId > 0 ORDER BY CaseId DESC"
+                )
+            )
+            .scalars()
+            .all()
+        )
     assert case_id in expected
 
     first = source.get_next_candidate_case("historical")
@@ -604,7 +608,9 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
     source.acknowledge("historical", first)
     with sql_engine.connect() as connection:
         stored = connection.execute(
-            text("SELECT ConfigValue FROM ApplicationConfiguration WHERE ConfigName=:name"),
+            text(
+                "SELECT ConfigValue FROM ApplicationConfiguration WHERE ConfigName=:name"
+            ),
             {"name": name},
         ).scalar_one()
     state = json.loads(stored)
@@ -621,10 +627,14 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
     assert processed == expected
 
     next_sweep = CandidateCaseGetter(sql_engine, page_size=2, state_name=name)
-    assert next_sweep.get_next_candidate_case("historical").case_id == expected[0]
+    assert (
+        next_sweep.get_next_candidate_case("historical").case_id == expected[0]
+    )
 
 
-def test_new_higher_case_does_not_restart_partial_historical_sweep(sql_engine, case_id):
+def test_new_higher_case_does_not_restart_partial_historical_sweep(
+    sql_engine, case_id
+):
     name = "test-" + uuid4().hex
     source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("historical")
@@ -639,7 +649,9 @@ def test_new_higher_case_does_not_restart_partial_historical_sweep(sql_engine, c
             {"case_id": new_case_id},
         )
     try:
-        restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
+        restarted = CandidateCaseGetter(
+            sql_engine, page_size=1, state_name=name
+        )
         seen = []
         while True:
             candidate = restarted.get_next_candidate_case("historical")
@@ -648,8 +660,13 @@ def test_new_higher_case_does_not_restart_partial_historical_sweep(sql_engine, c
             seen.append(candidate.case_id)
             restarted.acknowledge("historical", candidate)
         assert all(candidate_id < first.case_id for candidate_id in seen)
-        next_sweep = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
-        assert next_sweep.get_next_candidate_case("historical").case_id == new_case_id
+        next_sweep = CandidateCaseGetter(
+            sql_engine, page_size=1, state_name=name
+        )
+        assert (
+            next_sweep.get_next_candidate_case("historical").case_id
+            == new_case_id
+        )
     finally:
         with sql_engine.begin() as connection:
             connection.execute(
@@ -797,9 +814,7 @@ def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
     source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("recent")
     source.acknowledge("recent", first)
-    restarted = CandidateCaseGetter(
-        sql_engine, page_size=1, state_name=name
-    )
+    restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     second = restarted.get_next_candidate_case("recent")
     assert json.loads(first.cursor)["recent"][1] == 2
     assert json.loads(second.cursor)["recent"][1] == 3

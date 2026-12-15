@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from tasks.specimen_level_parser.case_getter import (
     CandidateCaseGetter,
 )
-from tasks.specimen_level_parser.specimen_parser_processor import (
+from tasks.specimen_level_parser.processor import (
     TargetedSpecimenCaseProcessor,
 )
 from tasks.specimen_level_parser.specimen_parser_repository import (
