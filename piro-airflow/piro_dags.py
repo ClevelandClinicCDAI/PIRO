@@ -406,7 +406,7 @@ if find_spec("piro_specimen_parser") is not None:
     from tasks.specimen_level_parser.task import specimen_parser_task
 
     @dag(
-        description="Process recent and historical specimen diagnoses.",
+        description="Specimen-level parsing of PIRO cases, both new and historical.",  # noqa:E501
         schedule="0 1 * * *",
         start_date=pendulum.datetime(2025, 1, 1, tz="US/Eastern"),
         max_active_runs=1,
