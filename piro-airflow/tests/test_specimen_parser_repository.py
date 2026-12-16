@@ -158,7 +158,7 @@ def test_unsupported_version_fails_visibly():
         "0.4.0",
     ):
         with pytest.raises(RuntimeError, match="Unsupported"):
-            AirflowProcessingRepository(lambda: None, "run", "task")
+            AirflowProcessingRepository(lambda: None, "run", "task")  # type: ignore  # noqa:E501
 
 
 @pytest.mark.parametrize(
@@ -166,4 +166,4 @@ def test_unsupported_version_fails_visibly():
 )
 def test_invalid_provenance_is_rejected(run_id, task_id):
     with pytest.raises(ValueError):
-        AirflowProcessingRepository(lambda: None, run_id, task_id)
+        AirflowProcessingRepository(lambda: None, run_id, task_id)  # type: ignore  # noqa:E501

@@ -36,6 +36,8 @@ VariableReader = Callable[[str, str | None], str | None]
 
 @dataclass(frozen=True)
 class SpecimenRunConfiguration:
+    """Defines configuration values for a run."""
+
     settings: Settings
     limits: RunLimits
     page_size: int
@@ -43,7 +45,9 @@ class SpecimenRunConfiguration:
 
 
 def _required_variable(read_variable: VariableReader, name: str) -> str:
-    value = read_variable(name, None)
+    """Retrieval and validation for required variables."""
+
+    value: str | None = read_variable(name, None)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Airflow variable {name} must be configured.")
     return value.strip()
@@ -52,14 +56,20 @@ def _required_variable(read_variable: VariableReader, name: str) -> str:
 def _optional_variable(
     read_variable: VariableReader, name: str, default: str
 ) -> str:
-    value = read_variable(name, default)
+    """Retrieval and validation for optional variables."""
+
+    value: str | None = read_variable(name, default)
     if not isinstance(value, str):
         raise ValueError(f"Airflow variable {name} must be a string.")
     return value.strip()
 
 
 def _optional_secret(read_variable: VariableReader, name: str) -> str:
-    value = read_variable(name, "")
+    """Retrieval for optional secrets.
+
+    Enforces string type for the secret."""
+
+    value: str | None = read_variable(name, "")
     if not isinstance(value, str):
         raise ValueError(f"Airflow variable {name} must be a string.")
     return value
@@ -69,21 +79,29 @@ def load_run_configuration(
     read_variable: VariableReader,
     database: tuple[str, str, str, str, str],
 ) -> SpecimenRunConfiguration:
+    """Set up configuration values for the run."""
+
+    server: str
+    instance: str
+    database_name: str
+    username: str
+    password: str
+
     server, instance, database_name, username, password = database
     if not all((server, database_name, username, password)):
         raise ValueError(
             "PIRO database connection settings must be configured."
         )
-    database_server = f"{server}\\{instance}" if instance else server
+    database_server: str = f"{server}\\{instance}" if instance else server
 
-    provider = _optional_variable(
+    provider: str = _optional_variable(
         read_variable, "SPECIMEN_PARSER_LLM_PROVIDER", "generic"
     ).lower()
     if provider not in ("generic", "azure"):
         raise ValueError(
             "Specimen parser LLM provider must be generic or azure."
         )
-    api_version = (
+    api_version: str | None = (
         _optional_variable(
             read_variable, "SPECIMEN_PARSER_LLM_API_VERSION", ""
         )
@@ -91,11 +109,12 @@ def load_run_configuration(
     )
     if provider == "azure" and api_version is None:
         raise ValueError("Azure specimen parsing requires an LLM API version.")
-    verify_text = _optional_variable(
+    verify_text: str = _optional_variable(
         read_variable, "SPECIMEN_PARSER_LLM_VERIFY", "true"
     )
+    verify: str | bool
     if verify_text.lower() == "true":
-        verify: str | bool = True
+        verify = True
     elif verify_text.lower() == "false":
         verify = False
     elif verify_text:
@@ -105,7 +124,7 @@ def load_run_configuration(
 
     # Note: arguments below may differ slightly from the Settings object's
     # attributes.  But Pydantic accepts these arguments without error.
-    settings = Settings(
+    settings: Settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         PIRO_DB_SERVER=database_server,  # pyright: ignore[reportCallIssue]
         PIRO_DB_NAME=database_name,  # pyright: ignore[reportCallIssue]
@@ -151,6 +170,7 @@ def load_run_configuration(
         raise ValueError("Specimen parser LLM timeout must be positive.")
     if not settings.prompt_version:
         raise ValueError("Specimen parser prompt version cannot be empty.")
+
     limits = RunLimits(
         max_attempts=int(
             _optional_variable(
@@ -173,26 +193,30 @@ def load_run_configuration(
             )
         ),
     )
-    page_size = int(
+    page_size: int = int(
         _optional_variable(
             read_variable, "SPECIMEN_PARSER_DISCOVERY_PAGE_SIZE", "100"
         )
     )
     if not 1 <= page_size <= 1000:
         raise ValueError("Discovery page size must be between 1 and 1000.")
-    overlap_minutes = int(
+
+    overlap_minutes: int = int(
         _optional_variable(
             read_variable, "SPECIMEN_PARSER_RECENT_OVERLAP_MINUTES", "5"
         )
     )
     if not 0 <= overlap_minutes <= 1440:
         raise ValueError("Recent overlap must be between 0 and 1440 minutes.")
+
     return SpecimenRunConfiguration(
         settings, limits, page_size, overlap_minutes
     )
 
 
 class SystemClock:
+    """UTC-based clock."""
+
     def now(self) -> datetime:
         return datetime.now(timezone.utc)
 
@@ -203,12 +227,17 @@ def run_specimen_parser(
     dag_run_id: str,
     task_id: str,
 ) -> RunSummary:
-    started = time_module.monotonic()
-    settings = configuration.settings
-    repository = AirflowProcessingRepository(
+    """Master function for specimen level parsing.
+
+    Called from the Airflow task, this function performs the set up and tear
+    down functionality needed for processing."""
+
+    started: float = time_module.monotonic()
+    settings: Settings = configuration.settings
+    repository: AirflowProcessingRepository = AirflowProcessingRepository(
         lambda: Session(engine), dag_run_id, task_id
     )
-    client = LlmClient(
+    client: LlmClient = LlmClient(
         api_url=settings.llm_api_url,
         bearer_token=settings.llm_api_bearer_token,
         verify=settings.llm_api_verify,
@@ -216,8 +245,10 @@ def run_specimen_parser(
         provider=settings.llm_provider,
         api_version=settings.llm_api_version,
     )
-    processor = SpecimenDiagnosisProcessor(settings, repository, client)
-    stale = repository.reconcile_stale_claims(
+    processor: SpecimenDiagnosisProcessor = SpecimenDiagnosisProcessor(
+        settings, repository, client
+    )
+    stale: int | None = repository.reconcile_stale_claims(
         settings.claim_stale_after_minutes
     )
     if stale:
@@ -226,12 +257,12 @@ def run_specimen_parser(
             "manual intervention is required.",
             stale,
         )
-    candidate_case_source = CandidateCaseGetter(
+    candidate_case_source: CandidateCaseGetter = CandidateCaseGetter(
         engine,
         configuration.page_size,
         overlap_minutes=configuration.overlap_minutes,
     )
-    summary = run_specimen_processing(
+    summary: RunSummary = run_specimen_processing(
         candidate_case_source,
         AirflowSpecimenDiagnosisProcessor(processor, repository),
         SystemClock(),
