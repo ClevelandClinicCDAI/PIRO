@@ -20,16 +20,17 @@ from tasks.specimen_level_parser.case_getter import (
 from tasks.specimen_level_parser.processor import (
     TargetedSpecimenCaseProcessor,
 )
-from tasks.specimen_level_parser.specimen_parser_repository import (
+from tasks.specimen_level_parser.repository import (
     AirflowSpecimenProcessingRepository,
 )
-from tasks.specimen_level_parser.specimen_parser_runner import (
+from tasks.specimen_level_parser.runner import (
     RunLimits,
     RunSummary,
     run_specimen_processing,
 )
 
 logger = logging.getLogger(__name__)
+
 VariableReader = Callable[[str, str | None], str | None]
 
 

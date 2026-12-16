@@ -13,18 +13,14 @@ DAG_FILE = Path(__file__).resolve().parents[1] / "piro_dags.py"
 
 
 def test_task_module_imports_without_loading_optional_parser(monkeypatch):
-    task_module_name = (
-        "tasks.specimen_level_parser.specimen_parser_task"
-    )
-    service_module_name = (
-        "tasks.specimen_level_parser.specimen_parser_service"
-    )
+    task_module_name = "tasks.specimen_level_parser.task"
+    service_module_name = "tasks.specimen_level_parser.service"
     sdk = ModuleType("airflow.sdk")
-    sdk.Variable = Mock()
-    sdk.get_current_context = Mock()
-    sdk.task = lambda **kwargs: lambda function: function
+    sdk.Variable = Mock()  # type: ignore
+    sdk.get_current_context = Mock()  # type: ignore
+    sdk.task = lambda **kwargs: lambda function: function  # type: ignore
     airflow = ModuleType("airflow")
-    airflow.sdk = sdk
+    airflow.sdk = sdk  # type: ignore
     monkeypatch.setitem(sys.modules, "airflow", airflow)
     monkeypatch.setitem(sys.modules, "airflow.sdk", sdk)
     monkeypatch.delitem(sys.modules, task_module_name, raising=False)
@@ -36,7 +32,9 @@ def test_task_module_imports_without_loading_optional_parser(monkeypatch):
 
 
 @pytest.mark.parametrize("parser_available", [False, True])
-def test_optional_dag_registration_without_airflow(monkeypatch, parser_available):
+def test_optional_dag_registration_without_airflow(
+    monkeypatch, parser_available
+):
     source = ast.parse(DAG_FILE.read_text(encoding="utf-8"))
     for node in ast.walk(source):
         if not isinstance(node, ast.ImportFrom) or not node.module:
@@ -47,7 +45,7 @@ def test_optional_dag_registration_without_airflow(monkeypatch, parser_available
         for alias in node.names:
             setattr(module, alias.name, Mock())
         if node.module == "tasks.utils.logging_setup":
-            module.get_logger = lambda: Mock()
+            module.get_logger = lambda: Mock()  # type: ignore
         monkeypatch.setitem(sys.modules, node.module, module)
 
     registrations = {}
@@ -67,14 +65,14 @@ def test_optional_dag_registration_without_airflow(monkeypatch, parser_available
             return default
 
     sdk = ModuleType("airflow.sdk")
-    sdk.dag = dag
-    sdk.Variable = Variable
+    sdk.dag = dag  # type: ignore
+    sdk.Variable = Variable  # type: ignore
     airflow = ModuleType("airflow")
-    airflow.sdk = sdk
+    airflow.sdk = sdk  # type: ignore
     monkeypatch.setitem(sys.modules, "airflow", airflow)
     monkeypatch.setitem(sys.modules, "airflow.sdk", sdk)
     pendulum = ModuleType("pendulum")
-    pendulum.datetime = lambda *args, **kwargs: SimpleNamespace(
+    pendulum.datetime = lambda *args, **kwargs: SimpleNamespace(  # type: ignore  # noqa:E501
         args=args, kwargs=kwargs
     )
     monkeypatch.setitem(sys.modules, "pendulum", pendulum)
@@ -86,7 +84,9 @@ def test_optional_dag_registration_without_airflow(monkeypatch, parser_available
 
     runpy.run_path(str(DAG_FILE))
     assert "piro_annotations" in registrations
-    assert ("specimen_diagnosis_processing" in registrations) is parser_available
+    assert (
+        "specimen_diagnosis_processing" in registrations
+    ) is parser_available
     if parser_available:
         options = registrations["specimen_diagnosis_processing"]
         assert options["schedule"] == "0 1 * * *"

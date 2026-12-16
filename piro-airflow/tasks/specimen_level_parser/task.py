@@ -1,18 +1,19 @@
-"""Scheduled task for optional specimen-level parsing."""
+"""Airflow task for specimen-level parsing."""
 
-from airflow.sdk import Variable, get_current_context, task
+from airflow.sdk import Variable, get_current_context, task  # type: ignore
+
+from tasks.specimen_level_parser.service import (
+    load_run_configuration,
+    run_specimen_parser,
+)
+from tasks.utils.database_setup import (
+    get_piro_db_connection_params,
+    get_piro_db_engine,
+)
 
 
 @task(retries=0)
 def specimen_parser_task():
-    from tasks.specimen_level_parser.specimen_parser_service import (
-        load_run_configuration,
-        run_specimen_parser,
-    )
-    from tasks.utils.database_setup import (
-        get_piro_db_connection_params,
-        get_piro_db_engine,
-    )
 
     def read_variable(name: str, default: str | None) -> str | None:
         return Variable.get(name, default=default)

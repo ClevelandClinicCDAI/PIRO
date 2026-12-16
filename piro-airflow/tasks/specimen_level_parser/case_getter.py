@@ -8,7 +8,7 @@ from sqlalchemy import text, TextClause
 from sqlalchemy.engine import Engine, Row
 from typing import Sequence
 
-from tasks.specimen_level_parser.specimen_parser_runner import CandidateCase
+from tasks.specimen_level_parser.runner import CandidateCase
 
 STATE_RECORD_NAME: str = "PIRO_SPECIMEN_PARSER_STATE"
 

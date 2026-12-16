@@ -2,10 +2,9 @@ import pytest
 
 pytest.importorskip("piro_specimen_parser")
 
-from tasks.specimen_level_parser.specimen_parser_service import (  # noqa: E402
+from tasks.specimen_level_parser.service import (  # noqa: E402
     load_run_configuration,
 )
-
 
 DATABASE = ("test-server", "test-instance", "test-db", "user", "password")
 
@@ -14,7 +13,9 @@ def variables(values):
     return lambda name, default: values.get(name, default)
 
 
-def test_configuration_maps_piro_and_llm_without_environment_leakage(monkeypatch):
+def test_configuration_maps_piro_and_llm_without_environment_leakage(
+    monkeypatch,
+):
     monkeypatch.setenv("PIRO_DB_USER", "unrelated")
     monkeypatch.setenv("LLM_MODEL", "unrelated-model")
     monkeypatch.setenv("PIRO_SPECIMEN_PARSER_LLM_API_VERIFY", "false")
@@ -42,11 +43,13 @@ def test_configuration_maps_piro_and_llm_without_environment_leakage(monkeypatch
 
 def test_case_attempt_limit_is_configurable():
     config = load_run_configuration(
-        variables({
-            "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
-            "SPECIMEN_PARSER_LLM_MODEL": "model",
-            "SPECIMEN_PARSER_MAX_CASE_ATTEMPTS": "5",
-        }),
+        variables(
+            {
+                "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
+                "SPECIMEN_PARSER_LLM_MODEL": "model",
+                "SPECIMEN_PARSER_MAX_CASE_ATTEMPTS": "5",
+            }
+        ),
         DATABASE,
     )
     assert config.limits.max_case_attempts == 5

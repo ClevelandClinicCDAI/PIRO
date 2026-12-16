@@ -24,11 +24,11 @@ from piro_specimen_parser.repository.errors import CaseBusyError  # noqa: E402
 from piro_specimen_parser.processor.core import (  # noqa: E402
     SpecimenDiagnosisProcessor,
 )
-from piro_specimen_parser.repository.processing_repository import (  # noqa: E402
+from piro_specimen_parser.repository.processing_repository import (  # noqa: E402, E501
     ProcessingConfiguration,
 )
 
-from tasks.specimen_level_parser.specimen_parser_repository import (  # noqa: E402
+from tasks.specimen_level_parser.repository import (  # noqa: E402
     AirflowSpecimenProcessingRepository,
 )
 from tasks.specimen_level_parser.case_getter import (  # noqa: E402
@@ -37,16 +37,16 @@ from tasks.specimen_level_parser.case_getter import (  # noqa: E402
 from tasks.specimen_level_parser.processor import (  # noqa: E402
     TargetedSpecimenCaseProcessor,
 )
-from tasks.specimen_level_parser.specimen_parser_runner import (  # noqa: E402
+from tasks.specimen_level_parser.runner import (  # noqa: E402
     CandidateCase,
     RunLimits,
     run_specimen_processing,
 )
-from tasks.specimen_level_parser import specimen_parser_service  # noqa: E402
+from tasks.specimen_level_parser import service  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("PIRO_SPECIMEN_SQL_CONTAINER_TEST") != "1",
-    reason="Requires explicit opt-in to a disposable local SQL Server container.",
+    reason="Requires explicit opt-in to a disposable local SQL Server container.",  # noqa:E501
 )
 
 CONFIGURATION = ProcessingConfiguration("v1", "test-model", None, "0.3.0")
@@ -187,7 +187,7 @@ def sql_engine():
                     ConfigValue varchar(max) NOT NULL, IsActive bit NOT NULL,
                     CreateDate datetime NOT NULL, CreateBy varchar(100) NOT NULL,
                     UpdateDate datetime NULL, UpdateBy varchar(100) NULL);
-            """)
+            """)  # noqa:E501
             for directory, filename in (
                 ("Table", "dbo.SpecimenDiagnosisProcessingStatus.Table.sql"),
                 ("Table", "dbo.SpecimenDiagnosisMatchMethod.Table.sql"),
@@ -319,7 +319,7 @@ def test_targeted_retries_preserve_history_and_do_not_restart_next_run(
                   ON s.SpecimenDiagnosisProcessingStatusId =
                      p.SpecimenDiagnosisProcessingStatusId
                 WHERE p.CaseId = :case_id ORDER BY p.AttemptNumber
-            """),
+            """),  # noqa:E501
                 {"case_id": case_id},
             )
             .mappings()
@@ -348,7 +348,7 @@ def test_real_processor_failures_are_retried_and_persisted(
         "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
         "SPECIMEN_PARSER_LLM_MODEL": "test-model",
     }
-    configuration = specimen_parser_service.load_run_configuration(
+    configuration = service.load_run_configuration(
         lambda name, default: variables.get(name, default),
         ("server", "", "database", "user", "password"),
     )
@@ -421,7 +421,7 @@ def test_real_processor_can_succeed_after_recorded_failure(
         "SPECIMEN_PARSER_LLM_URL": "https://llm.invalid",
         "SPECIMEN_PARSER_LLM_MODEL": "test-model",
     }
-    configuration = specimen_parser_service.load_run_configuration(
+    configuration = service.load_run_configuration(
         lambda name, default: variables.get(name, default),
         ("server", "", "database", "user", "password"),
     )
@@ -491,7 +491,7 @@ def test_retry_does_not_claim_changed_input(repo, sql_engine, case_id):
     with sql_engine.begin() as connection:
         connection.execute(
             text(
-                "UPDATE CaseComment SET Text='A. Changed.' WHERE CaseId=:case_id"
+                "UPDATE CaseComment SET Text='A. Changed.' WHERE CaseId=:case_id"  # noqa:E501
             ),
             {"case_id": case_id},
         )
@@ -577,6 +577,7 @@ def test_discovery_recovers_unacknowledged_recent_change(sql_engine, case_id):
         )
     source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("recent")
+    assert first is not None
     assert first.case_id == case_id
 
     restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
@@ -594,7 +595,7 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
         expected = (
             connection.execute(
                 text(
-                    "SELECT CaseId FROM [Case] WHERE CaseId > 0 ORDER BY CaseId DESC"
+                    "SELECT CaseId FROM [Case] WHERE CaseId > 0 ORDER BY CaseId DESC"  # noqa:E501
                 )
             )
             .scalars()
@@ -603,13 +604,14 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
     assert case_id in expected
 
     first = source.get_next_candidate_case("historical")
+    assert first is not None
     assert first.case_id == expected[0]
     assert source.get_next_candidate_case("historical") == first
     source.acknowledge("historical", first)
     with sql_engine.connect() as connection:
         stored = connection.execute(
             text(
-                "SELECT ConfigValue FROM ApplicationConfiguration WHERE ConfigName=:name"
+                "SELECT ConfigValue FROM ApplicationConfiguration WHERE ConfigName=:name"  # noqa:E501
             ),
             {"name": name},
         ).scalar_one()
@@ -628,7 +630,7 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
 
     next_sweep = CandidateCaseGetter(sql_engine, page_size=2, state_name=name)
     assert (
-        next_sweep.get_next_candidate_case("historical").case_id == expected[0]
+        next_sweep.get_next_candidate_case("historical").case_id == expected[0]  # type: ignore  # noqa:E501
     )
 
 
@@ -638,13 +640,14 @@ def test_new_higher_case_does_not_restart_partial_historical_sweep(
     name = "test-" + uuid4().hex
     source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("historical")
+    assert first is not None
     assert first.case_id == case_id
     source.acknowledge("historical", first)
     new_case_id = 2147483647
     with sql_engine.begin() as connection:
         connection.execute(
             text("""
-                INSERT INTO [Case] VALUES (:case_id, 1, NULL, 7, GETDATE(), NULL)
+                INSERT INTO [Case] VALUES (:case_id, 1, NULL, 7, GETDATE(), NULL)  # noqa:E501
             """),
             {"case_id": new_case_id},
         )
@@ -664,7 +667,7 @@ def test_new_higher_case_does_not_restart_partial_historical_sweep(
             sql_engine, page_size=1, state_name=name
         )
         assert (
-            next_sweep.get_next_candidate_case("historical").case_id
+            next_sweep.get_next_candidate_case("historical").case_id  # type: ignore  # noqa:E501
             == new_case_id
         )
     finally:
@@ -702,6 +705,7 @@ def test_concurrent_discovery_state_changes_are_detected(sql_engine, case_id):
     first = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     second = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     candidate = first.get_next_candidate_case("historical")
+    assert candidate is not None
     assert candidate == second.get_next_candidate_case("historical")
     first.acknowledge("historical", candidate)
     with pytest.raises(RuntimeError, match="changed concurrently"):
@@ -816,9 +820,11 @@ def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
         )
     source = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     first = source.get_next_candidate_case("recent")
+    assert first is not None
     source.acknowledge("recent", first)
     restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     second = restarted.get_next_candidate_case("recent")
+    assert second is not None
     assert json.loads(first.cursor)["recent_stage_values"][1] == 2
     assert json.loads(second.cursor)["recent_stage_values"][1] == 3
 
@@ -857,20 +863,18 @@ def test_service_prioritizes_changed_case_and_persists_result(
 
             return datetime(2026, 12, 9, 6, tzinfo=timezone.utc)
 
-    monkeypatch.setattr(
-        specimen_parser_service, "LlmClient", lambda **_: FakeLlm()
-    )
-    monkeypatch.setattr(specimen_parser_service, "SystemClock", BeforeCutoff)
+    monkeypatch.setattr(service, "LlmClient", lambda **_: FakeLlm())
+    monkeypatch.setattr(service, "SystemClock", BeforeCutoff)
     values = {
         "SPECIMEN_PARSER_LLM_URL": "https://example.invalid",
         "SPECIMEN_PARSER_LLM_MODEL": "test-model",
         "SPECIMEN_PARSER_MAX_ATTEMPTS": "1",
     }
-    config = specimen_parser_service.load_run_configuration(
+    config = service.load_run_configuration(
         lambda name, default: values.get(name, default),
         ("synthetic", "", "synthetic", "synthetic", "synthetic"),
     )
-    summary = specimen_parser_service.run_specimen_parser(
+    summary = service.run_specimen_parser(
         sql_engine, config, "test-dag-run", "test-task"
     )
     assert summary.attempts == 1
@@ -885,7 +889,7 @@ def test_service_prioritizes_changed_case_and_persists_result(
                   ON s.SpecimenDiagnosisProcessingStatusId =
                      p.SpecimenDiagnosisProcessingStatusId
                 WHERE p.CaseId = :case_id
-            """),
+            """),  # noqa:E501
                 {"case_id": case_id},
             )
             .mappings()

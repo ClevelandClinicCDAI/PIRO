@@ -9,7 +9,7 @@ pytest.importorskip("piro_specimen_parser")
 
 from piro_specimen_parser.repository.errors import CaseBusyError  # noqa: E402
 
-from tasks.specimen_level_parser.specimen_parser_repository import (  # noqa: E402
+from tasks.specimen_level_parser.repository import (  # noqa: E402
     AirflowSpecimenProcessingRepository,
 )
 
@@ -30,7 +30,9 @@ def repository():
     repository._current_matches = MagicMock(return_value=False)
     repository._insert_work = MagicMock(return_value=12)
     repository._supersede_pending = MagicMock()
-    repository._claim = MagicMock(return_value=SimpleNamespace(claim_token="token"))
+    repository._claim = MagicMock(
+        return_value=SimpleNamespace(claim_token="token")
+    )
     return repository, session
 
 
@@ -119,7 +121,9 @@ def test_invalid_provenance_rolls_back_claim(repository):
     session.execute.return_value.rowcount = 0
     with pytest.raises(RuntimeError, match="attribute"):
         repo.claim_case(7, "worker", "config")
-    assert session.begin.return_value.__exit__.call_args.args[0] is RuntimeError
+    assert (
+        session.begin.return_value.__exit__.call_args.args[0] is RuntimeError
+    )
 
 
 def test_forced_claim_is_forbidden(repository):
@@ -150,7 +154,8 @@ def test_retry_authorization_is_cleared_after_exception(repository):
 
 def test_unsupported_version_fails_visibly():
     with patch(
-        "tasks.specimen_level_parser.specimen_parser_repository.parser_version", "0.4.0"
+        "tasks.specimen_level_parser.repository.parser_version",
+        "0.4.0",
     ):
         with pytest.raises(RuntimeError, match="Unsupported"):
             AirflowSpecimenProcessingRepository(lambda: None, "run", "task")

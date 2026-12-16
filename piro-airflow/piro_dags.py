@@ -3,8 +3,8 @@
 import json
 from importlib.util import find_spec
 
-import pendulum
-from airflow.sdk import dag, Variable
+import pendulum  # type: ignore
+from airflow.sdk import dag, Variable  # type: ignore
 from tasks.rtf_to_plain_text_task import rtf_to_plain_text_task
 from tasks.malignant_annotation_task import malignant_annotation_task
 from tasks.solr_cohort_data_delete_task import solr_cohort_delete_task
@@ -403,7 +403,7 @@ def linked_order_backfill():
 
 
 if find_spec("piro_specimen_parser") is not None:
-    from tasks.specimen_level_parser.specimen_parser_task import specimen_parser_task
+    from tasks.specimen_level_parser.task import specimen_parser_task
 
     @dag(
         description="Process recent and historical specimen diagnoses.",

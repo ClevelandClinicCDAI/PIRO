@@ -14,7 +14,7 @@ from piro_specimen_parser.repository.errors import (  # noqa: E402
 from tasks.specimen_level_parser.processor import (  # noqa: E402
     TargetedSpecimenCaseProcessor,
 )
-from tasks.specimen_level_parser.specimen_parser_runner import (  # noqa: E402
+from tasks.specimen_level_parser.runner import (  # noqa: E402
     CaseOutcome,
 )
 
