@@ -29,13 +29,13 @@ from piro_specimen_parser.repository.processing_repository import (  # noqa: E40
 )
 
 from tasks.specimen_level_parser.repository import (  # noqa: E402
-    AirflowSpecimenProcessingRepository,
+    AirflowProcessingRepository,
 )
 from tasks.specimen_level_parser.case_getter import (  # noqa: E402
     CandidateCaseGetter,
 )
 from tasks.specimen_level_parser.processor import (  # noqa: E402
-    TargetedSpecimenCaseProcessor,
+    AirflowSpecimenDiagnosisProcessor,
 )
 from tasks.specimen_level_parser.runner import (  # noqa: E402
     CandidateCase,
@@ -251,7 +251,7 @@ case_ids = count(100)
 
 @pytest.fixture
 def repo(sql_engine):
-    return AirflowSpecimenProcessingRepository(
+    return AirflowProcessingRepository(
         lambda: Session(sql_engine), "test-run", "test-task"
     )
 
@@ -332,7 +332,7 @@ def test_targeted_retries_preserve_history_and_do_not_restart_next_run(
     ]
     assert all(row["AirflowDagRunId"] == "test-run" for row in rows)
     assert all(row["AirflowTaskId"] == "test-task" for row in rows)
-    next_run = AirflowSpecimenProcessingRepository(
+    next_run = AirflowProcessingRepository(
         lambda: Session(sql_engine), "next-run", "test-task"
     )
     assert next_run.claim_case(case_id, "worker", CONFIGURATION) is None
@@ -377,7 +377,7 @@ def test_real_processor_failures_are_retried_and_persisted(
     source = Source()
     summary = run_specimen_processing(
         source,
-        TargetedSpecimenCaseProcessor(parser, repo),
+        AirflowSpecimenDiagnosisProcessor(parser, repo),
         Clock(),
         RunLimits(),
     )
@@ -454,7 +454,7 @@ def test_real_processor_can_succeed_after_recorded_failure(
         return process_claimed(claimed, check_claim)
 
     monkeypatch.setattr(parser, "_process_claimed_case", fail_once)
-    processor = TargetedSpecimenCaseProcessor(parser, repo)
+    processor = AirflowSpecimenDiagnosisProcessor(parser, repo)
     assert processor.process(case_id).failed
     retry = processor.retry(case_id)
     assert retry.claimed and not retry.failed
@@ -900,7 +900,7 @@ def test_service_prioritizes_changed_case_and_persists_result(
     assert row["AirflowTaskId"] == "test-task"
     assert row["IsCurrent"]
     assert row["Code"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
-    repository = AirflowSpecimenProcessingRepository(
+    repository = AirflowProcessingRepository(
         lambda: Session(sql_engine), "next-run", "test-task"
     )
     assert repository.claim_case(case_id, "next-worker", CONFIGURATION) is None

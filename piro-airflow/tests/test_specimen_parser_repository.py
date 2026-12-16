@@ -10,7 +10,7 @@ pytest.importorskip("piro_specimen_parser")
 from piro_specimen_parser.repository.errors import CaseBusyError  # noqa: E402
 
 from tasks.specimen_level_parser.repository import (  # noqa: E402
-    AirflowSpecimenProcessingRepository,
+    AirflowProcessingRepository,
 )
 
 
@@ -20,7 +20,7 @@ def repository():
     session.__enter__.return_value = session
     session.execute.return_value.scalar_one.return_value = None
     session.execute.return_value.rowcount = 1
-    repository = AirflowSpecimenProcessingRepository(
+    repository = AirflowProcessingRepository(
         lambda: session, "scheduled__example", "process_specimens"
     )
     repository._lock_case = MagicMock()
@@ -158,7 +158,7 @@ def test_unsupported_version_fails_visibly():
         "0.4.0",
     ):
         with pytest.raises(RuntimeError, match="Unsupported"):
-            AirflowSpecimenProcessingRepository(lambda: None, "run", "task")
+            AirflowProcessingRepository(lambda: None, "run", "task")
 
 
 @pytest.mark.parametrize(
@@ -166,4 +166,4 @@ def test_unsupported_version_fails_visibly():
 )
 def test_invalid_provenance_is_rejected(run_id, task_id):
     with pytest.raises(ValueError):
-        AirflowSpecimenProcessingRepository(lambda: None, run_id, task_id)
+        AirflowProcessingRepository(lambda: None, run_id, task_id)

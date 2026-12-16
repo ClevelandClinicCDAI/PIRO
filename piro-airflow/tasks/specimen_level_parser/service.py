@@ -18,10 +18,10 @@ from tasks.specimen_level_parser.case_getter import (
     CandidateCaseGetter,
 )
 from tasks.specimen_level_parser.processor import (
-    TargetedSpecimenCaseProcessor,
+    AirflowSpecimenDiagnosisProcessor,
 )
 from tasks.specimen_level_parser.repository import (
-    AirflowSpecimenProcessingRepository,
+    AirflowProcessingRepository,
 )
 from tasks.specimen_level_parser.runner import (
     RunLimits,
@@ -205,7 +205,7 @@ def run_specimen_parser(
 ) -> RunSummary:
     started = time_module.monotonic()
     settings = configuration.settings
-    repository = AirflowSpecimenProcessingRepository(
+    repository = AirflowProcessingRepository(
         lambda: Session(engine), dag_run_id, task_id
     )
     client = LlmClient(
@@ -233,7 +233,7 @@ def run_specimen_parser(
     )
     summary = run_specimen_processing(
         candidate_case_source,
-        TargetedSpecimenCaseProcessor(processor, repository),
+        AirflowSpecimenDiagnosisProcessor(processor, repository),
         SystemClock(),
         configuration.limits,
     )

@@ -1,26 +1,34 @@
-"""Adapt the optional parser's case processor to the bounded runner."""
+"""Adaptation of the SpecimenDiagnosisProcessor."""
 
 import logging
 
-from piro_specimen_parser.processor.core import SpecimenDiagnosisProcessor
+from piro_specimen_parser.processor.core import (
+    BatchSummary,
+    SpecimenDiagnosisProcessor,
+)
 from piro_specimen_parser.repository.errors import CaseNotFoundError
 
 from tasks.specimen_level_parser.repository import (
-    AirflowSpecimenProcessingRepository,
+    AirflowProcessingRepository,
 )
 from tasks.specimen_level_parser.runner import CaseOutcome
 
 logger = logging.getLogger(__name__)
 
 
-class TargetedSpecimenCaseProcessor:
+class AirflowSpecimenDiagnosisProcessor:
+    """Wrapper class for the 'SpecimenDiagnosisProcessor'.
+
+    Allows for case retries and adapts the interface to the
+    'runner.run_specimen_processing()' function."""
+
     def __init__(
         self,
         processor: SpecimenDiagnosisProcessor,
-        repository: AirflowSpecimenProcessingRepository,
+        repository: AirflowProcessingRepository,
     ) -> None:
         self._processor: SpecimenDiagnosisProcessor = processor
-        self._repository: AirflowSpecimenProcessingRepository = repository
+        self._repository: AirflowProcessingRepository = repository
 
     def retry(self, case_id: int) -> CaseOutcome:
         with self._repository.retry_last_claim(case_id):
@@ -28,7 +36,7 @@ class TargetedSpecimenCaseProcessor:
 
     def process(self, case_id: int) -> CaseOutcome:
         try:
-            summary = self._processor.process_case(case_id)
+            summary: BatchSummary = self._processor.process_case(case_id)
         except CaseNotFoundError:
             logger.info(
                 "Specimen source for case %s is no longer available.", case_id

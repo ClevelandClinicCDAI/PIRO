@@ -12,7 +12,7 @@ from piro_specimen_parser.repository.errors import (  # noqa: E402
 )
 
 from tasks.specimen_level_parser.processor import (  # noqa: E402
-    TargetedSpecimenCaseProcessor,
+    AirflowSpecimenDiagnosisProcessor,
 )
 from tasks.specimen_level_parser.runner import (  # noqa: E402
     CaseOutcome,
@@ -24,7 +24,7 @@ def test_processed_case_reports_attempt_and_failure():
     parser.process_case.return_value = BatchSummary(
         cases_claimed=1, cases_failed=1
     )
-    result = TargetedSpecimenCaseProcessor(parser, Mock()).process(42)
+    result = AirflowSpecimenDiagnosisProcessor(parser, Mock()).process(42)
     assert result == CaseOutcome(claimed=True, failed=True)
     parser.process_case.assert_called_once_with(42)
 
@@ -32,7 +32,7 @@ def test_processed_case_reports_attempt_and_failure():
 def test_unavailable_source_is_skipped():
     parser = Mock()
     parser.process_case.side_effect = CaseNotFoundError("unavailable")
-    assert TargetedSpecimenCaseProcessor(parser, Mock()).process(
+    assert AirflowSpecimenDiagnosisProcessor(parser, Mock()).process(
         42
     ) == CaseOutcome(False)
 
@@ -41,7 +41,7 @@ def test_busy_case_is_not_silently_discarded():
     parser = Mock()
     parser.process_case.side_effect = CaseBusyError("busy")
     with pytest.raises(CaseBusyError):
-        TargetedSpecimenCaseProcessor(parser, Mock()).process(42)
+        AirflowSpecimenDiagnosisProcessor(parser, Mock()).process(42)
 
 
 def test_retry_authorizes_only_the_wrapped_case_operation():
@@ -49,7 +49,7 @@ def test_retry_authorizes_only_the_wrapped_case_operation():
     parser.process_case.return_value = BatchSummary(cases_claimed=1)
     repository = Mock()
     repository.retry_last_claim.return_value = nullcontext()
-    result = TargetedSpecimenCaseProcessor(parser, repository).retry(42)
+    result = AirflowSpecimenDiagnosisProcessor(parser, repository).retry(42)
     assert result == CaseOutcome(claimed=True)
     repository.retry_last_claim.assert_called_once_with(42)
     parser.process_case.assert_called_once_with(42)
@@ -63,4 +63,4 @@ def test_invalid_parser_summary_is_not_accepted(summary):
     parser = Mock()
     parser.process_case.return_value = summary
     with pytest.raises(RuntimeError):
-        TargetedSpecimenCaseProcessor(parser, Mock()).process(42)
+        AirflowSpecimenDiagnosisProcessor(parser, Mock()).process(42)
