@@ -1,7 +1,7 @@
 """Contract tests for the Airflow-specific specimen claim adapter."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
