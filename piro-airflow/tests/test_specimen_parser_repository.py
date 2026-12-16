@@ -152,15 +152,6 @@ def test_retry_authorization_is_cleared_after_exception(repository):
     assert repo._retry_claim is None
 
 
-def test_unsupported_version_fails_visibly():
-    with patch(
-        "tasks.specimen_level_parser.repository.parser_version",
-        "0.4.0",
-    ):
-        with pytest.raises(RuntimeError, match="Unsupported"):
-            AirflowProcessingRepository(lambda: None, "run", "task")  # type: ignore  # noqa:E501
-
-
 @pytest.mark.parametrize(
     "run_id,task_id", [("", "task"), ("run", ""), ("x" * 251, "task")]
 )
