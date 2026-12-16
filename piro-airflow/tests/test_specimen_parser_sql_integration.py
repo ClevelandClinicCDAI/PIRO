@@ -681,8 +681,8 @@ def test_unrecognized_discovery_state_version_is_rejected(sql_engine, case_id):
         now = connection.execute(text("SELECT GETDATE()")).scalar_one()
         state = {
             "version": 2,
-            "recent": [now.isoformat(), 0, 0],
-            "recent_sweep_open": True,
+            "recent_stage_values": [now.isoformat(), 0, 0],
+            "in_recent_stage": True,
             "historical": case_id,
         }
         connection.execute(
@@ -767,7 +767,10 @@ def test_comment_and_specimen_changes_are_discovered(sql_engine, case_id):
         if candidate is None:
             break
         seen.append(
-            (candidate.case_id, json.loads(candidate.cursor)["recent"][1])
+            (
+                candidate.case_id,
+                json.loads(candidate.cursor)["recent_stage_values"][1],
+            )
         )
         source.acknowledge("recent", candidate)
     assert seen == [(case_id, 2), (case_id, 3)]
@@ -816,8 +819,8 @@ def test_partial_recent_scan_resumes_without_rewinding(sql_engine, case_id):
     source.acknowledge("recent", first)
     restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     second = restarted.get_next_candidate_case("recent")
-    assert json.loads(first.cursor)["recent"][1] == 2
-    assert json.loads(second.cursor)["recent"][1] == 3
+    assert json.loads(first.cursor)["recent_stage_values"][1] == 2
+    assert json.loads(second.cursor)["recent_stage_values"][1] == 3
 
 
 def test_service_prioritizes_changed_case_and_persists_result(

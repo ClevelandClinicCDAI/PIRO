@@ -239,7 +239,7 @@ def run_specimen_parser(
     logger.info(
         "Specimen run: candidates=%s attempts=%s failed_attempts=%s failures=%s "  # noqa:E501
         "recent_exhausted=%s historical_exhausted=%s stop_reason=%s "
-        "elapsed_seconds=%.1f recent_cursor_lag_seconds=%.1f",
+        "elapsed_seconds=%.1f recent_case_processing_lag_in_seconds=%.1f",
         summary.candidates,
         summary.attempts,
         summary.failed_attempts,
@@ -248,7 +248,7 @@ def run_specimen_parser(
         summary.historical_exhausted,
         summary.stop_reason,
         time_module.monotonic() - started,
-        candidate_case_source.recent_cursor_lag_seconds,
+        candidate_case_source.recent_case_processing_lag_in_seconds,
     )
     if not summary.recent_exhausted:
         logger.warning(

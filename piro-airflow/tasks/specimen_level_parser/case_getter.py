@@ -14,7 +14,7 @@ STATE_RECORD_NAME: str = "PIRO_SPECIMEN_PARSER_STATE"
 
 
 """
-Query for PIRO cases.
+Query for New ("recent") PIRO cases.
 
 Selects cases with a case record, Final case comment, or specimen that:
     - changed more recently than the 'changed_at' argument
@@ -106,7 +106,6 @@ class CandidateCaseGetter:
         """Query for the current 'state' as captured in the database, or create
         and set it up if missing.
 
-
         "STATE", in the context of this file, refers to data persisted in the
         database representing the progress of processed cases.  The database
         record in the 'ApplicationConfiguration' table records progress,
@@ -118,6 +117,7 @@ class CandidateCaseGetter:
             ).one()
             self._processing_start_time = limits[0]
             self._max_case_id = limits[1]
+
             config_record: Sequence = (
                 connection.execute(
                     text("""
@@ -144,15 +144,15 @@ class CandidateCaseGetter:
                 self._raw_state = config_record[0]["ConfigValue"]
                 self._state = self._decode_state(raw_state=self._raw_state)
             else:
-                # create a new config record
+                # create a new config record if none exist
                 self._state = {
                     "version": 1,
-                    "recent": [  # changed_at, source_kind, source_id
+                    "recent_stage_values": [  # changed_at, source_kind, source_id  # noqa:E501
                         self._processing_start_time.isoformat(),
                         0,
                         0,
                     ],
-                    "recent_sweep_open": True,
+                    "in_recent_stage": True,
                     "historical_cursor": 0,
                 }
                 self._raw_state = self._encode_state(self._state)
@@ -167,29 +167,50 @@ class CandidateCaseGetter:
                 ).scalar_one()
 
         if (
-            datetime.fromisoformat(self._state["recent"][0])
+            datetime.fromisoformat(self._state["recent_stage_values"][0])
             > self._processing_start_time
         ):
             raise RuntimeError("Specimen discovery clock moved backwards.")
 
-        """The 'recent_sweep_open' flag in the configuration indicates whether
+        """Reset state values for the start of the run, if needed.  The
+        "in_recent_stage" flag is reset to True, causing the job to begin
+        by processing recent cases first.  And the 'changed_at' time is set
+        back slightly, overlapping the previous run slightly, to ensure strict
+        datetime comparisons don't omit recent cases.
+
+        The 'in_recent_stage' flag in the configuration indicates whether
         or not new ("recent") case records (as opposed to historical) are being
         processed. When new case records are being processed, this is True.
         After new cases have been processed, the flag is set to False and
         processing of historical records begins."""
-        if not self._state["recent_sweep_open"]:
+        if not self._state["in_recent_stage"]:
             state = self._state.copy()
             overlap_start = datetime.fromisoformat(
-                state["recent"][0]
+                state["recent_stage_values"][0]
             ) - timedelta(minutes=self._overlap_minutes)
-            state["recent"] = [overlap_start.isoformat(), 0, 0]
-            state["recent_sweep_open"] = True
+            state["recent_stage_values"] = (
+                [  # changed_at, source_kind, source_id
+                    overlap_start.isoformat(),
+                    0,
+                    0,
+                ]
+            )
+            state["in_recent_stage"] = True
             self._save_state(state)
 
     @property
-    def recent_cursor_lag_seconds(self) -> float:
+    def recent_case_processing_lag_in_seconds(self) -> float:
+        """Return a number, in seconds, denoting how far the "recent" phase
+        processing progressed.
+
+        A value of 0 means no lag (all recent cases were successfully
+        processed).
+
+        A value above 0 represents how much lag there is behind the current
+        time.
+        """
         cursor_time: datetime = datetime.fromisoformat(
-            self._state["recent"][0]
+            self._state["recent_stage_values"][0]  # changed_at
         )
         return max(
             0.0, (self._processing_start_time - cursor_time).total_seconds()
@@ -207,25 +228,27 @@ class CandidateCaseGetter:
 
         try:
             state = json.loads(raw_state)
-            recent = state["recent"]
-            historical = state["historical_cursor"]
+            recent_stage_values: list = state["recent_stage_values"]
+            historical_cursor: int = state["historical_cursor"]
             if (
                 type(state["version"]) is not int
                 or state["version"] != 1
-                or not isinstance(recent, list)
-                or len(recent) != 3
-                or not isinstance(recent[0], str)
-                or type(recent[1]) is not int
-                or type(recent[2]) is not int
-                or type(historical) is not int
-                or type(state["recent_sweep_open"]) is not bool
-                or recent[1] not in range(4)
-                or recent[2] < 0
-                or historical < 0
+                or not isinstance(recent_stage_values, list)
+                or len(recent_stage_values) != 3
+                or not isinstance(recent_stage_values[0], str)
+                or type(recent_stage_values[1]) is not int
+                or type(recent_stage_values[2]) is not int
+                or type(historical_cursor) is not int
+                or type(state["in_recent_stage"]) is not bool
+                or recent_stage_values[1] not in range(4)
+                or recent_stage_values[2] < 0
+                or historical_cursor < 0
             ):
                 raise ValueError("Invalid cursor values.")
-            parsed = datetime.fromisoformat(recent[0])
-            if parsed.tzinfo is not None:
+            changed_at_datetime: datetime = datetime.fromisoformat(
+                recent_stage_values[0]
+            )
+            if changed_at_datetime.tzinfo is not None:
                 raise ValueError(
                     "Database timestamps must not contain a timezone."
                 )
@@ -303,7 +326,9 @@ class CandidateCaseGetter:
         with self._engine.connect() as connection:
 
             if phase == "recent":
-                changed_at, source_kind, source_id = self._state["recent"]
+                changed_at, source_kind, source_id = self._state[
+                    "recent_stage_values"
+                ]
                 rows = (
                     connection.execute(
                         _RECENT_QUERY,
@@ -323,7 +348,7 @@ class CandidateCaseGetter:
                         row["CaseId"],
                         self._encode_state(
                             {
-                                "recent": [
+                                "recent_stage_values": [
                                     row["ChangedAt"].isoformat(),
                                     row["SourceKind"],
                                     row["SourceId"],
@@ -364,23 +389,25 @@ class CandidateCaseGetter:
         """If no cases were found to add to the pending list, update the state
         as needed.
 
-        If we ran out of cases during the 'recent' phase, mark it closed so
-        that 'historical' processing can begin.
+        If we ran out of cases during the 'recent' phase, update the timestamp
+        and mark it closed so that 'historical' processing can begin.
 
         If we ran out of 'historical' cases to process, reset the database
         counter for historical cases to 0."""
         state: dict = self._state.copy()
         if phase == "recent":
             if (
-                datetime.fromisoformat(state["recent"][0])
+                datetime.fromisoformat(state["recent_stage_values"][0])
                 < self._processing_start_time
             ):
-                state["recent"] = [
-                    self._processing_start_time.isoformat(),
-                    0,
-                    0,
-                ]
-            state["recent_sweep_open"] = False
+                state["recent_stage_values"] = (
+                    [  # changed_at, source_kind, source_id
+                        self._processing_start_time.isoformat(),
+                        0,
+                        0,
+                    ]
+                )
+            state["in_recent_stage"] = False
         else:
             state["historical_cursor"] = 0
 
@@ -393,7 +420,9 @@ class CandidateCaseGetter:
         """Remove a candidate case from the pending list, and update
         "state" as needed.
 
-        This method serves as a final check before marking a case done."""
+        Note that this method updates the datetime (for "recent" cases) or the
+        cursor (for "historical") that is captured in the state, which forces
+        subsequent queries to retrieve the next set of records."""
 
         if (
             phase != self._pending_phase
@@ -405,6 +434,10 @@ class CandidateCaseGetter:
             )
 
         state = self._state.copy()
-        state[phase] = json.loads(candidate.cursor)[phase]
+        state_key = (
+            "recent_stage_values" if phase == "recent" else "historical_cursor"
+        )
+        # advance the timestamp/cursor in the state
+        state[state_key] = json.loads(candidate.cursor)[state_key]
         self._save_state(state)
         self._pending.pop(0)
