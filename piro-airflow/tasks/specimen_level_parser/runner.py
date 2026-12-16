@@ -75,8 +75,10 @@ class CandidateSource(Protocol):
 
     def acknowledge(self, phase: str, candidate: CandidateCase) -> None:
         """
-        Acknowledge the completion of processing for a case and update the
-        "state" (database-persisted info recording progress).
+        Acknowledge a handled candidate and capture progress in the database.
+
+        Acknowledging does not imply successful parsing; skipped or failed
+        candidates are also acknowledged after the processor returns.
         """
 
 

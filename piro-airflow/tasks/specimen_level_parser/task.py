@@ -2,18 +2,20 @@
 
 from airflow.sdk import Variable, get_current_context, task  # type: ignore
 
-from tasks.specimen_level_parser.service import (
-    load_run_configuration,
-    run_specimen_parser,
-)
-from tasks.utils.database_setup import (
-    get_piro_db_connection_params,
-    get_piro_db_engine,
-)
-
 
 @task(retries=0)
 def specimen_parser_task():
+
+    # Note: imports are performed inside the function to avoid errors when the
+    # supporting library isn't available globally
+    from tasks.specimen_level_parser.service import (
+        load_run_configuration,
+        run_specimen_parser,
+    )
+    from tasks.utils.database_setup import (
+        get_piro_db_connection_params,
+        get_piro_db_engine,
+    )
 
     def read_variable(name: str, default: str | None) -> str | None:
         return Variable.get(name, default=default)

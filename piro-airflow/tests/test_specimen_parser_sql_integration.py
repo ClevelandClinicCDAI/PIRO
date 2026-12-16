@@ -617,7 +617,7 @@ def test_historical_discovery_includes_null_accession_and_persists_cursor(
         ).scalar_one()
     state = json.loads(stored)
     assert state["version"] == 1
-    assert state["historical"] == first.case_id
+    assert state["historical_cursor"] == first.case_id
     restarted = CandidateCaseGetter(sql_engine, page_size=1, state_name=name)
     processed = [first.case_id]
     while True:
@@ -647,7 +647,8 @@ def test_new_higher_case_does_not_restart_partial_historical_sweep(
     with sql_engine.begin() as connection:
         connection.execute(
             text("""
-                INSERT INTO [Case] VALUES (:case_id, 1, NULL, 7, GETDATE(), NULL)  # noqa:E501
+                INSERT INTO [Case]
+                    VALUES (:case_id, 1, NULL, 7, GETDATE(), NULL)
             """),
             {"case_id": new_case_id},
         )
@@ -686,7 +687,7 @@ def test_unrecognized_discovery_state_version_is_rejected(sql_engine, case_id):
             "version": 2,
             "recent_stage_values": [now.isoformat(), 0, 0],
             "in_recent_stage": True,
-            "historical": case_id,
+            "historical_cursor": case_id,
         }
         connection.execute(
             text("""
